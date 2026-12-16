@@ -1,0 +1,1229 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:uuid/uuid.dart';
+import 'package:excel/excel.dart' as xl;
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+
+import 'crypto_utils.dart';
+
+import 'crypto_utils.dart';
+import 'location_service.dart';
+import 'multi_node_store.dart';
+import 'supabase_client.dart';
+
+class ApiResult {
+  final bool ok;
+  final String message;
+  final Map<String, dynamic> data;
+
+  const ApiResult({
+    required this.ok,
+    this.message = '',
+    this.data = const {},
+  });
+
+  factory ApiResult.success([Map<String, dynamic> data = const {}, String message = '']) =>
+      ApiResult(ok: true, message: message, data: data);
+
+  factory ApiResult.fail(String message, [Map<String, dynamic> data = const {}]) =>
+      ApiResult(ok: false, message: message, data: data);
+}
+
+class SihadirService {
+  static const Map<String, String> defaultSettings = {
+    'school_lat': '-7.2575',
+    'school_lng': '112.7521',
+    'radius_m': '150',
+    'cutoff': '07:00',
+    'school_name': 'SMKN 7 Surabaya',
+    'wa_provider': '',
+    'wa_gateway_url': '',
+    'wa_gateway_token': '',
+    'supabase_url': '',
+    'supabase_key': '',
+  };
+
+  final MultiNodeStore store;
+  final CryptoUtils crypto;
+  final bool demoMode;
+
+  final Map<String, List<int>> _loginFailures = {};
+  final Map<String, List<int>> _resetFailures = {};
+  DateTime? nowOverride;
+  String? _sessionToken;
+  Map<String, dynamic>? _currentUser;
+
+  SihadirService({
+    required this.store,
+    required this.crypto,
+    this.demoMode = true,
+  });
+
+  static Future<SihadirService> openAt(String baseDir, {bool demoMode = true}) async {
+    final crypto = await CryptoUtils.init(baseDir);
+    final store = await MultiNodeStore.open(
+      dataDir: p.join(baseDir, 'db'),
+      crypto: crypto,
+    );
+    final svc = SihadirService(store: store, crypto: crypto, demoMode: demoMode);
+    await svc.seed();
+    return svc;
+  }
+
+  DateTime now() {
+    if (nowOverride != null) return nowOverride!;
+    // WIB (UTC+7)
+    return DateTime.now().toUtc().add(const Duration(hours: 7));
+  }
+
+  String _fmtDate(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  String _fmtTime(DateTime d) =>
+      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}:${d.second.toString().padLeft(2, '0')}';
+
+  String _fmtIso(DateTime d) => '${_fmtDate(d)}T${_fmtTime(d)}+07:00';
+
+  // ---------------- Settings & QR ----------------
+
+  Future<String> getSetting(String key) async {
+    final r = await store.one('settings', where: 'id = ?', params: [key]);
+    if (r != null && r['value'] != null) return r['value'].toString();
+    return defaultSettings[key] ?? '';
+  }
+
+  Future<void> setSetting(String key, String value) async {
+    await store.put('settings', {'id': key, 'value': value});
+  }
+
+  Future<String> ensureQrToken() async {
+    var tok = await getSetting('qr_token');
+    if (tok.isEmpty) {
+      tok = 'SIHADIR-${const Uuid().v4().replaceAll('-', '').substring(0, 16)}';
+      await setSetting('qr_token', tok);
+    }
+    return tok;
+  }
+
+  Future<String> regenerateQrToken() async {
+    final tok = 'SIHADIR-${const Uuid().v4().replaceAll('-', '').substring(0, 16)}';
+    await setSetting('qr_token', tok);
+    return tok;
+  }
+
+  // ---------------- Seed ----------------
+
+  Future<void> seed() async {
+    final existingUsers = await store.query('users');
+    if (existingUsers.isNotEmpty) {
+      await ensureQrToken();
+      return;
+    }
+    for (final e in defaultSettings.entries) {
+      await setSetting(e.key, e.value);
+    }
+    await ensureQrToken();
+
+    const kelasData = [
+      ('X RPL 1', 'RPL'),
+      ('XI RPL 1', 'RPL'),
+      ('X TKJ 1', 'TKJ'),
+    ];
+    for (final (nama, jur) in kelasData) {
+      await store.put('kelas', {'name': nama, 'jurusan': jur, 'active': '1'});
+    }
+
+    const demoStudents = [
+      ('RPL', 'X RPL 1', ['Ahmad Fauzi', 'Bella Safitri', 'Citra Lestari', 'Dimas Prakoso']),
+      ('RPL', 'XI RPL 1', ['Eka Putra', 'Fitri Handayani', 'Galih Saputra']),
+      ('TKJ', 'X TKJ 1', ['Hana Maharani', 'Indra Wijaya', 'Joko Susilo']),
+    ];
+
+    var nis = 24001;
+    final studentIds = <String>[];
+    for (final (jur, kelas, names) in demoStudents) {
+      for (var i = 0; i < names.length; i++) {
+        final nm = names[i];
+        final first = nm.split(' ').first;
+        final id = await store.put('students', {
+          'nis': nis.toString(),
+          'name': nm,
+          'kelas': kelas,
+          'jurusan': jur,
+          'absen_no': (i + 1).toString(),
+          'wali_name': 'Wali $first',
+          'wali_phone': '62812000$nis',
+          'guruwali_name': 'Guru Wali',
+          'guruwali_phone': '628129990001',
+          'active': '1',
+        });
+        studentIds.add(id);
+        nis++;
+      }
+    }
+
+    Future<void> addUser(
+      String username,
+      String pw,
+      String role,
+      String name, {
+      String? jurusan,
+      String? studentId,
+    }) async {
+      await store.put('users', {
+        'username': username,
+        'pw_hash': CryptoUtils.hashPassword(pw),
+        'role': role,
+        'name': name,
+        'jurusan': jurusan,
+        'phone': '6281200000',
+        'student_id': studentId,
+        'active': '1',
+      });
+    }
+
+    await addUser('admin', 'admin123', 'admin', 'Administrator');
+    await addUser('guru_rpl', 'guru123', 'guru', 'Guru RPL', jurusan: 'RPL');
+    await addUser('guru_tkj', 'guru123', 'guru', 'Guru TKJ', jurusan: 'TKJ');
+    await addUser('bk', 'bk12345', 'bk', 'Guru BK');
+    await addUser('wali', 'wali123', 'wali', 'Wali Ahmad', studentId: studentIds.first);
+  }
+
+  // ---------------- Device ID ----------------
+
+  Future<String> getOrCreateDeviceId() async => const Uuid().v4();
+
+  // ---------------- Auth (FR-01) ----------------
+
+  Map<String, dynamic>? get currentUser => _currentUser;
+
+  Future<Map<String, dynamic>?> authenticateBearer(String? authHeader) async {
+    if (authHeader == null || !authHeader.startsWith('Bearer ')) return null;
+    final tok = authHeader.substring(7).trim();
+    if (tok.isEmpty) return null;
+    final decoded = crypto.jwtDecode(tok);
+    if (decoded == null) return null;
+    final u = await store.get('users', decoded['sub'].toString());
+    if (u == null || u['deleted'] == 1 || u['active'] == '0') return null;
+    return u;
+  }
+
+  Future<ApiResult> login(String username, String password) async {
+    final uname = username.trim().toLowerCase();
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final tries = (_loginFailures[uname] ?? []).where((t) => t > nowSec - 600).toList();
+    if (tries.length >= 5) {
+      return ApiResult.fail('Terlalu banyak percobaan. Coba lagi 10 menit lagi.');
+    }
+
+    final u = await store.one('users', where: "username = ? AND active != '0'", params: [uname]);
+    if (u == null || !CryptoUtils.verifyPassword(password, u['pw_hash']?.toString())) {
+      _loginFailures[uname] = [...tries, nowSec];
+      return ApiResult.fail('Username atau kata sandi salah');
+    }
+
+    _loginFailures.remove(uname);
+    final tok = crypto.jwtEncode({'sub': u['id'], 'role': u['role']});
+    _sessionToken = tok;
+    _currentUser = u;
+    return ApiResult.success({'user': _publicUser(u), 'token': tok});
+  }
+
+  Future<void> logout() async {
+    _sessionToken = null;
+    _currentUser = null;
+  }
+
+  String? get sessionToken => _sessionToken;
+
+  Map<String, dynamic> _publicUser(Map<String, dynamic> u) => {
+        'id': u['id'],
+        'username': u['username'],
+        'name': u['name'],
+        'role': u['role'],
+        'jurusan': u['jurusan'],
+      };
+
+  Future<ApiResult> resetRequest(String username) async {
+    final uname = username.trim().toLowerCase();
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final tries = (_resetFailures[uname] ?? []).where((t) => t > nowSec - 600).toList();
+    if (tries.length >= 3) {
+      return ApiResult.fail('Terlalu banyak permintaan reset. Coba lagi 10 menit lagi.');
+    }
+    _resetFailures[uname] = [...tries, nowSec];
+
+    final u = await store.one('users', where: 'username = ?', params: [uname]);
+    final out = <String, dynamic>{};
+    if (u != null) {
+      final code = (Random.secure().nextInt(900000) + 100000).toString();
+      await store.put('resets', {
+        'username': uname,
+        'token': CryptoUtils.hashPassword(code, iterations: 2000),
+        'used': '0',
+      });
+      final phone = u['phone']?.toString();
+      if (phone != null && phone.isNotEmpty) {
+        await _sendWa(phone, 'Kode reset kata sandi SIHADIR: $code');
+      }
+      if (demoMode) {
+        out['demo_code'] = code;
+      }
+    }
+    return ApiResult.success(
+      out,
+      'Jika akun ditemukan, kode reset dikirim lewat WhatsApp.',
+    );
+  }
+
+  Future<ApiResult> resetConfirm({
+    required String username,
+    required String code,
+    required String newPassword,
+  }) async {
+    final uname = username.trim().toLowerCase();
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final tries = (_resetFailures[uname] ?? []).where((t) => t > nowSec - 600).toList();
+    if (tries.length >= 5) {
+      return ApiResult.fail('Terlalu banyak percobaan reset. Coba lagi 10 menit lagi.');
+    }
+    if (newPassword.length < 6) {
+      return ApiResult.fail('Kata sandi minimal 6 karakter');
+    }
+    final resets = await store.query(
+      'resets',
+      where: "username = ? AND used = '0'",
+      params: [uname],
+      orderBy: 'updated_at DESC',
+    );
+    final nowEpoch = DateTime.now().microsecondsSinceEpoch / 1000000.0;
+    for (final r in resets) {
+      if (CryptoUtils.verifyPassword(code.trim(), r['token']?.toString())) {
+        final updatedAt = (r['updated_at'] as num?)?.toDouble() ?? 0.0;
+        if (nowEpoch - updatedAt > 24 * 3600) {
+          continue; // Kedaluwarsa setelah 24 jam
+        }
+        final u = await store.one('users', where: 'username = ?', params: [uname]);
+        if (u == null) return ApiResult.fail('Pengguna tidak ditemukan');
+        await store.update('users', u['id'] as String, {
+          'pw_hash': CryptoUtils.hashPassword(newPassword),
+        });
+        await store.update('resets', r['id'] as String, {'used': '1'});
+        _resetFailures.remove(uname);
+        return ApiResult.success({}, 'Kata sandi diperbarui');
+      }
+    }
+    _resetFailures[uname] = [...tries, nowSec];
+    return ApiResult.fail('Kode salah atau kedaluwarsa');
+  }
+
+  // ---------------- WhatsApp Notification (FR-05) ----------------
+
+  static Map<String, dynamic> buildWaPayload(String provider, String to, String message) {
+    switch (provider.trim().toLowerCase()) {
+      case 'baileys':
+      case 'openwa':
+        return {'phone': to, 'message': message};
+      case 'convia':
+        return {'to': to, 'body': message};
+      default:
+        return {'to': to, 'message': message};
+    }
+  }
+
+  Future<String> _sendWa(String to, String message) async {
+    final url = await getSetting('wa_gateway_url');
+    if (url.trim().isEmpty) {
+      return 'terkirim (simulasi)';
+    }
+    final provider = await getSetting('wa_provider');
+    final token = await getSetting('wa_gateway_token');
+    final payload = buildWaPayload(provider, to, message);
+    final resp = await http
+        .post(
+          Uri.parse(url.trim()),
+          headers: {
+            'Content-Type': 'application/json',
+            if (token.trim().isNotEmpty) 'Authorization': token.trim(),
+          },
+          body: jsonEncode(payload),
+        )
+        .timeout(const Duration(seconds: 5));
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return 'terkirim';
+    }
+    throw HttpException('HTTP ${resp.statusCode}');
+  }
+
+  Future<void> _notifyStudent(Map<String, dynamic> student, String kind, String message) async {
+    final targets = [
+      (student['wali_name']?.toString(), student['wali_phone']?.toString()),
+      (student['guruwali_name']?.toString(), student['guruwali_phone']?.toString()),
+    ];
+    for (final (name, phone) in targets) {
+      if (phone == null || phone.isEmpty) continue;
+      String status;
+      try {
+        status = await _sendWa(phone, message);
+      } catch (e) {
+        status = 'gagal: $e';
+      }
+      await store.put('notifs', {
+        'student_id': student['id'],
+        'kind': kind,
+        'to_name': name ?? '',
+        'to_phone': phone,
+        'message': message,
+        'status': status,
+        'ts': _fmtIso(now()),
+      });
+    }
+  }
+
+  // ---------------- Student Device & Attendance (FR-03) ----------------
+
+  Future<Map<String, dynamic>?> studentByDevice(String deviceId) async {
+    if (deviceId.length < 8) return null;
+    return store.one('students', where: "device_id = ? AND active != '0'", params: [deviceId]);
+  }
+
+  Future<List<String>> getPublicKelas() async {
+    final rows = await store.query('kelas', where: "active != '0'", orderBy: 'name');
+    return rows.map((r) => r['name'].toString()).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> getUnregisteredStudents(String kelas) async {
+    return store.query(
+      'students',
+      where: "kelas = ? AND active != '0' AND (device_id IS NULL OR device_id = '')",
+      params: [kelas],
+      orderBy: 'CAST(absen_no AS INTEGER)',
+    );
+  }
+
+  Future<ApiResult> registerDevice(String deviceId, String studentId) async {
+    if (deviceId.length < 8) return ApiResult.fail('ID perangkat tidak valid');
+    if (await studentByDevice(deviceId) != null) {
+      return ApiResult.fail('Perangkat ini sudah terdaftar atas nama siswa lain/Anda.');
+    }
+    final s = await store.get('students', studentId);
+    if (s == null || s['deleted'] == 1 || s['active'] == '0') {
+      return ApiResult.fail('Data siswa tidak ditemukan');
+    }
+    if ((s['device_id']?.toString() ?? '').isNotEmpty) {
+      await _logReject(s, deviceId, 'Siswa sudah tertaut ke perangkat lain');
+      return ApiResult.fail(
+        'Siswa ini sudah terhubung ke perangkat lain. Minta admin mereset perangkat.',
+      );
+    }
+    await store.update('students', studentId, {'device_id': deviceId});
+    return ApiResult.success({'name': s['name'], 'kelas': s['kelas']});
+  }
+
+  Future<void> _logReject(
+    Map<String, dynamic>? student,
+    String deviceId,
+    String reason, {
+    double? lat,
+    double? lng,
+  }) async {
+    await store.put('rejections', {
+      'student_id': student?['id'],
+      'device_id': deviceId,
+      'reason': reason,
+      'ts': _fmtIso(now()),
+      'lat': lat?.toString(),
+      'lng': lng?.toString(),
+    });
+  }
+
+  static double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
+    const r = 6371000.0;
+    final p1 = lat1 * pi / 180.0;
+    final p2 = lat2 * pi / 180.0;
+    final dp = (lat2 - lat1) * pi / 180.0;
+    final dl = (lon2 - lon1) * pi / 180.0;
+    final a = pow(sin(dp / 2), 2) + cos(p1) * cos(p2) * pow(sin(dl / 2), 2);
+    return 2 * r * asin(sqrt(a));
+  }
+
+  Future<ApiResult> submitAbsen({
+    required String deviceId,
+    required String qr,
+    required GeoFix? geo,
+  }) async {
+    final s = await studentByDevice(deviceId);
+    if (s == null) {
+      return ApiResult.fail(
+        'Perangkat belum terdaftar. Konfirmasi identitas dulu.',
+        {'need_register': true},
+      );
+    }
+
+    // 1. Validasi QR
+    final validQr = await ensureQrToken();
+    if (qr.trim().isEmpty || qr.trim() != validQr) {
+      await _logReject(s, deviceId, 'QR tidak valid / kedaluwarsa', lat: geo?.lat, lng: geo?.lng);
+      return ApiResult.fail('QR Code tidak valid atau sudah kedaluwarsa.', {'result': 'Ditolak'});
+    }
+
+    // 2. Validasi GPS & radius
+    if (geo == null) {
+      await _logReject(s, deviceId, 'Lokasi tidak tersedia');
+      return ApiResult.fail(
+        'Lokasi GPS tidak tersedia. Aktifkan izin lokasi.',
+        {'result': 'Ditolak'},
+      );
+    }
+    if (geo.isMock || geo.accuracy > 200) {
+      await _logReject(
+        s,
+        deviceId,
+        'Lokasi dicurigai palsu/tidak akurat',
+        lat: geo.lat,
+        lng: geo.lng,
+      );
+      return ApiResult.fail(
+        'Lokasi tidak dapat dipercaya (palsu atau terlalu tidak akurat).',
+        {'result': 'Ditolak'},
+      );
+    }
+
+    final schoolLat = double.parse(await getSetting('school_lat'));
+    final schoolLng = double.parse(await getSetting('school_lng'));
+    final radiusM = double.parse(await getSetting('radius_m'));
+    final dist = haversineMeters(geo.lat, geo.lng, schoolLat, schoolLng);
+
+    if (dist > radiusM) {
+      await _logReject(
+        s,
+        deviceId,
+        'Di luar radius sekolah (${dist.toInt()} m)',
+        lat: geo.lat,
+        lng: geo.lng,
+      );
+      return ApiResult.fail(
+        'Anda berada di luar area sekolah (${dist.toInt()} m).',
+        {'result': 'Ditolak'},
+      );
+    }
+
+    // 3. Cek duplikat hari ini
+    final n = now();
+    final today = _fmtDate(n);
+    final prev = await store.one(
+      'attendance',
+      where: "student_id = ? AND date = ? AND status IN ('Hadir','Terlambat')",
+      params: [s['id'], today],
+    );
+    if (prev != null) {
+      return ApiResult.success({
+        'duplicate': true,
+        'result': 'Sudah tercatat',
+        'status': prev['status'],
+        'time': prev['time'],
+      }, 'Absensi hari ini sudah tercatat (${prev['status']} ${prev['time']}).');
+    }
+
+    // 4. Hitung status Hadir / Terlambat
+    final cutoffParts = (await getSetting('cutoff')).split(':');
+    final hh = int.parse(cutoffParts[0]);
+    final mm = int.parse(cutoffParts[1]);
+    final isOnTime = n.hour < hh || (n.hour == hh && (n.minute < mm || (n.minute == mm && n.second == 0)));
+    final status = isOnTime ? 'Hadir' : 'Terlambat';
+    final timeStr = _fmtTime(n);
+
+    await store.put('attendance', {
+      'student_id': s['id'],
+      'date': today,
+      'time': timeStr,
+      'status': status,
+      'lat': geo.lat.toString(),
+      'lng': geo.lng.toString(),
+      'distance': dist.toStringAsFixed(1),
+      'device_id': deviceId,
+    });
+
+    final msg =
+        "[SIHADIR] ${s['name']} (${s['kelas']}) ${status == 'Hadir' ? 'hadir' : 'TERLAMBAT'} "
+        "di sekolah pukul ${timeStr.substring(0, 5)} WIB, ${n.day.toString().padLeft(2, '0')}/${n.month.toString().padLeft(2, '0')}/${n.year}.";
+    await _notifyStudent(s, status, msg);
+
+    return ApiResult.success({
+      'result': status,
+      'status': status,
+      'time': timeStr,
+      'distance': dist.round(),
+    }, 'Absensi berhasil: $status');
+  }
+
+  Future<List<Map<String, dynamic>>> getMyHistory(String deviceId) async {
+    final s = await studentByDevice(deviceId);
+    if (s == null) return [];
+    final rows = await store.query(
+      'attendance',
+      where: 'student_id = ?',
+      params: [s['id']],
+      orderBy: 'date DESC, time DESC',
+    );
+    return rows.take(30).toList();
+  }
+
+  // ---------------- Izin & Sakit (FR-06) ----------------
+
+  Future<ApiResult> submitLeave({
+    required String deviceId,
+    required String type,
+    required String date,
+    required String reason,
+  }) async {
+    final s = await studentByDevice(deviceId);
+    if (s == null) return ApiResult.fail('Perangkat belum terdaftar');
+    if (type != 'Izin' && type != 'Sakit') return ApiResult.fail('Jenis harus Izin atau Sakit');
+    final d = date.isEmpty ? _fmtDate(now()) : date;
+    final dup = await store.one(
+      'leaves',
+      where: "student_id = ? AND date = ? AND status != 'Ditolak'",
+      params: [s['id'], d],
+    );
+    if (dup != null) return ApiResult.fail('Pengajuan untuk tanggal ini sudah ada');
+
+    await store.put('leaves', {
+      'student_id': s['id'],
+      'date': d,
+      'type': type,
+      'reason': reason.length > 300 ? reason.substring(0, 300) : reason,
+      'status': 'Menunggu',
+    });
+    return ApiResult.success({}, 'Pengajuan terkirim, menunggu persetujuan guru.');
+  }
+
+  /// Pengajuan izin/sakit oleh Guru, BK, atau Admin (sesuai Project Charter & PMP FR-06).
+  Future<ApiResult> submitLeaveByStaff({
+    required Map<String, dynamic> user,
+    required String studentId,
+    required String type,
+    required String date,
+    required String reason,
+    bool autoApprove = true,
+  }) async {
+    final role = user['role']?.toString();
+    if (role != 'guru' && role != 'bk' && role != 'admin') {
+      return ApiResult.fail('Akses ditolak untuk peran Anda');
+    }
+    if (type != 'Izin' && type != 'Sakit') {
+      return ApiResult.fail('Jenis harus Izin atau Sakit');
+    }
+    final allowedIds = (await scopeStudents(user)).map((s) => s['id']).toSet();
+    if (!allowedIds.contains(studentId)) {
+      return ApiResult.fail('Siswa di luar jurusan Anda');
+    }
+    final d = date.isEmpty ? _fmtDate(now()) : date;
+    final dup = await store.one(
+      'leaves',
+      where: "student_id = ? AND date = ? AND status != 'Ditolak'",
+      params: [studentId, d],
+    );
+    if (dup != null) return ApiResult.fail('Pengajuan untuk tanggal ini sudah ada');
+
+    await store.put('leaves', {
+      'student_id': studentId,
+      'date': d,
+      'type': type,
+      'reason': reason.length > 300 ? reason.substring(0, 300) : reason,
+      'status': autoApprove ? 'Disetujui' : 'Menunggu',
+      if (autoApprove) 'decided_by': user['username'],
+    });
+    return ApiResult.success(
+      {},
+      autoApprove ? 'Izin/Sakit dicatat dan langsung disetujui.' : 'Pengajuan terkirim.',
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getMyLeaves(String deviceId) async {
+    final s = await studentByDevice(deviceId);
+    if (s == null) return [];
+    final rows = await store.query(
+      'leaves',
+      where: 'student_id = ?',
+      params: [s['id']],
+      orderBy: 'date DESC',
+    );
+    return rows.take(20).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> scopeStudents(
+    Map<String, dynamic> user, {
+    String? jurusan,
+    String? kelas,
+  }) async {
+    var where = "active != '0'";
+    final params = <Object?>[];
+    if (user['role'] == 'guru') {
+      where += ' AND jurusan = ?';
+      params.add(user['jurusan']);
+    } else if (jurusan != null && jurusan.isNotEmpty) {
+      where += ' AND jurusan = ?';
+      params.add(jurusan);
+    }
+    if (kelas != null && kelas.isNotEmpty) {
+      where += ' AND kelas = ?';
+      params.add(kelas);
+    }
+    return store.query(
+      'students',
+      where: where,
+      params: params,
+      orderBy: 'kelas, CAST(absen_no AS INTEGER)',
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> listLeavesForUser(Map<String, dynamic> user) async {
+    final studs = await scopeStudents(user);
+    final studMap = {for (final s in studs) s['id']: s};
+    final leaves = await store.query('leaves', orderBy: 'date DESC');
+    final out = <Map<String, dynamic>>[];
+    for (final l in leaves) {
+      final s = studMap[l['student_id']];
+      if (s != null) {
+        out.add({
+          'id': l['id'],
+          'date': l['date'],
+          'type': l['type'],
+          'reason': l['reason'],
+          'status': l['status'],
+          'name': s['name'],
+          'kelas': s['kelas'],
+        });
+      }
+    }
+    return out;
+  }
+
+  Future<ApiResult> decideLeave(
+    Map<String, dynamic> user,
+    String leaveId,
+    String status,
+  ) async {
+    if (status != 'Disetujui' && status != 'Ditolak') {
+      return ApiResult.fail('Status tidak valid');
+    }
+    final r = await store.get('leaves', leaveId);
+    if (r == null) return ApiResult.fail('Tidak ditemukan');
+    final allowedIds = (await scopeStudents(user)).map((s) => s['id']).toSet();
+    if (!allowedIds.contains(r['student_id'])) {
+      return ApiResult.fail('Siswa di luar jurusan Anda');
+    }
+    await store.update('leaves', leaveId, {
+      'status': status,
+      'decided_by': user['username'],
+    });
+    return ApiResult.success();
+  }
+
+  // ---------------- Rekap & Proses Alpa (FR-04, FR-06) ----------------
+
+  Future<({List<Map<String, dynamic>> rows, Map<String, int> summary})> buildRekap(
+    Map<String, dynamic> user,
+    String date, {
+    String? kelas,
+    String? jurusan,
+    bool onlyLate = false,
+  }) async {
+    final studs = await scopeStudents(user, jurusan: jurusan, kelas: kelas);
+    final atts = await store.query('attendance', where: 'date = ?', params: [date]);
+    final attMap = {for (final a in atts) a['student_id']: a};
+    final leaves = await store.query(
+      'leaves',
+      where: "date = ? AND status = 'Disetujui'",
+      params: [date],
+    );
+    final leaveMap = {for (final l in leaves) l['student_id']: l};
+
+    final rows = <Map<String, dynamic>>[];
+    final summ = <String, int>{};
+
+    for (final s in studs) {
+      final a = attMap[s['id']];
+      final l = leaveMap[s['id']];
+      String st;
+      String jam;
+      if (a != null && (a['status'] == 'Hadir' || a['status'] == 'Terlambat')) {
+        st = a['status'].toString();
+        final t = a['time']?.toString() ?? '-';
+        jam = t.length >= 5 ? t.substring(0, 5) : t;
+      } else if (l != null) {
+        st = l['type'].toString();
+        jam = '-';
+      } else if (a != null) {
+        st = a['status'].toString();
+        jam = '-';
+      } else {
+        st = 'Belum Absen';
+        jam = '-';
+      }
+      summ[st] = (summ[st] ?? 0) + 1;
+      rows.add({
+        'nis': s['nis'],
+        'name': s['name'],
+        'kelas': s['kelas'],
+        'jurusan': s['jurusan'],
+        'status': st,
+        'jam': jam,
+      });
+    }
+
+    final filtered = onlyLate ? rows.where((r) => r['status'] == 'Terlambat').toList() : rows;
+    return (rows: filtered, summary: summ);
+  }
+
+  Future<int> prosesAlpa(Map<String, dynamic> user, String date) async {
+    final role = user['role'];
+    if (role != 'admin' && role != 'bk') {
+      throw StateError('Akses ditolak');
+    }
+    final atts = await store.query('attendance', where: 'date = ?', params: [date]);
+    final attIds = atts.map((a) => a['student_id']).toSet();
+    final leaves = await store.query(
+      'leaves',
+      where: "date = ? AND status = 'Disetujui'",
+      params: [date],
+    );
+    final leaveIds = leaves.map((l) => l['student_id']).toSet();
+
+    var count = 0;
+    for (final s in await store.query('students', where: "active != '0'")) {
+      if (attIds.contains(s['id']) || leaveIds.contains(s['id'])) continue;
+      await store.put('attendance', {
+        'student_id': s['id'],
+        'date': date,
+        'time': '-',
+        'status': 'Alpa',
+      });
+      await _notifyStudent(
+        s,
+        'Alpa',
+        '[SIHADIR] ${s['name']} (${s['kelas']}) tidak tercatat hadir pada $date (Alpa).',
+      );
+      count++;
+    }
+    return count;
+  }
+
+  Future<Uint8List> exportRekapPdf({
+    required String schoolName,
+    required String date,
+    required List<Map<String, dynamic>> rows,
+    required Map<String, int> summary,
+  }) async {
+    final doc = pw.Document();
+    final title = 'Rekap Kehadiran $schoolName - $date';
+    final ringkas = summary.entries.map((e) => '${e.key}: ${e.value}').join(', ');
+
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        build: (ctx) => [
+          pw.Text(title, style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 6),
+          pw.Text(ringkas.isEmpty ? 'Tidak ada data' : ringkas, style: const pw.TextStyle(fontSize: 10)),
+          pw.SizedBox(height: 12),
+          pw.TableHelper.fromTextArray(
+            headers: const ['NIS', 'Nama', 'Kelas', 'Jurusan', 'Status', 'Jam'],
+            headerStyle: pw.TextStyle(color: PdfColors.white, fontWeight: pw.FontWeight.bold, fontSize: 10),
+            headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF0D3B8E)),
+            cellStyle: const pw.TextStyle(fontSize: 9),
+            data: rows
+                .map((r) => [
+                      r['nis']?.toString() ?? '',
+                      r['name']?.toString() ?? '',
+                      r['kelas']?.toString() ?? '',
+                      r['jurusan']?.toString() ?? '',
+                      r['status']?.toString() ?? '',
+                      r['jam']?.toString() ?? '',
+                    ])
+                .toList(),
+          ),
+        ],
+      ),
+    );
+    return doc.save();
+  }
+
+  Uint8List exportRekapExcel({
+    required String schoolName,
+    required String date,
+    required List<Map<String, dynamic>> rows,
+  }) {
+    final excel = xl.Excel.createExcel();
+    final sheet = excel['Rekap'];
+    excel.delete('Sheet1');
+
+    sheet.appendRow([xl.TextCellValue('Rekap Kehadiran $schoolName - $date')]);
+    sheet.appendRow([]);
+    sheet.appendRow([
+      xl.TextCellValue('NIS'),
+      xl.TextCellValue('Nama'),
+      xl.TextCellValue('Kelas'),
+      xl.TextCellValue('Jurusan'),
+      xl.TextCellValue('Status'),
+      xl.TextCellValue('Jam'),
+    ]);
+
+    for (final r in rows) {
+      sheet.appendRow([
+        xl.TextCellValue(r['nis']?.toString() ?? ''),
+        xl.TextCellValue(r['name']?.toString() ?? ''),
+        xl.TextCellValue(r['kelas']?.toString() ?? ''),
+        xl.TextCellValue(r['jurusan']?.toString() ?? ''),
+        xl.TextCellValue(r['status']?.toString() ?? ''),
+        xl.TextCellValue(r['jam']?.toString() ?? ''),
+      ]);
+    }
+    final bytes = excel.encode();
+    return Uint8List.fromList(bytes ?? []);
+  }
+
+  // ---------------- Data Master (FR-02 & NFR-05) ----------------
+
+  bool _isAdmin(Map<String, dynamic>? user) => user != null && user['role'] == 'admin';
+
+  Future<List<Map<String, dynamic>>> listEntity(String ent, {Map<String, dynamic>? actor}) async {
+    if (actor != null && !_isAdmin(actor)) {
+      throw StateError('Akses ditolak: hanya Admin yang dapat mengakses data master');
+    }
+    final order = switch (ent) {
+      'students' => 'kelas, CAST(absen_no AS INTEGER)',
+      'kelas' => 'name',
+      'users' => 'username',
+      _ => 'id',
+    };
+    final rows = await store.query(ent, orderBy: order);
+    if (ent == 'users') {
+      for (final r in rows) {
+        r.remove('pw_hash');
+      }
+    }
+    return rows;
+  }
+
+  Future<ApiResult> addEntity(String ent, Map<String, dynamic> d, {Map<String, dynamic>? actor}) async {
+    if (actor != null && !_isAdmin(actor)) {
+      return ApiResult.fail('Akses ditolak: hanya Admin');
+    }
+    final row = Map<String, dynamic>.from(d);
+    row['active'] = '1';
+
+    if (ent == 'students') {
+      final nis = (row['nis'] ?? '').toString().trim();
+      final name = (row['name'] ?? '').toString().trim();
+      final kelas = (row['kelas'] ?? '').toString().trim();
+      if (nis.isEmpty || name.isEmpty || kelas.isEmpty) {
+        return ApiResult.fail('NIS, nama, dan kelas wajib diisi');
+      }
+      if (await store.one('students', where: 'nis = ?', params: [nis]) != null) {
+        return ApiResult.fail('NIS sudah ada');
+      }
+    } else if (ent == 'kelas') {
+      final name = (row['name'] ?? '').toString().trim();
+      if (name.isEmpty) return ApiResult.fail('Nama kelas wajib diisi');
+      if (await store.one('kelas', where: 'name = ?', params: [name]) != null) {
+        return ApiResult.fail('Kelas sudah ada');
+      }
+    } else if (ent == 'users') {
+      final uname = (row['username'] ?? '').toString().trim().toLowerCase();
+      final role = (row['role'] ?? '').toString().trim();
+      final pw = (row.remove('password') ?? '').toString();
+      row['username'] = uname;
+      if (uname.isEmpty || !['admin', 'guru', 'bk', 'wali'].contains(role)) {
+        return ApiResult.fail('Username dan peran valid wajib diisi');
+      }
+      if (role == 'guru' && (row['jurusan'] ?? '').toString().trim().isEmpty) {
+        return ApiResult.fail('Guru wajib memiliki jurusan');
+      }
+      if (pw.length < 6) {
+        return ApiResult.fail('Kata sandi minimal 6 karakter');
+      }
+      if (await store.one('users', where: 'username = ?', params: [uname]) != null) {
+        return ApiResult.fail('Username sudah dipakai');
+      }
+      row['pw_hash'] = CryptoUtils.hashPassword(pw);
+    }
+    final id = await store.put(ent, row);
+    return ApiResult.success({'id': id});
+  }
+
+  Future<ApiResult> editEntity(String ent, String id, Map<String, dynamic> d, {Map<String, dynamic>? actor}) async {
+    if (actor != null && !_isAdmin(actor)) {
+      return ApiResult.fail('Akses ditolak: hanya Admin');
+    }
+    final ch = Map<String, dynamic>.from(d);
+    if (ent == 'users') {
+      ch.remove('username');
+      final pw = (ch.remove('password') ?? '').toString();
+      if (pw.isNotEmpty) {
+        if (pw.length < 6) return ApiResult.fail('Kata sandi minimal 6 karakter');
+        ch['pw_hash'] = CryptoUtils.hashPassword(pw);
+      }
+    }
+    if (ch.remove('reset_device') == true && ent == 'students') {
+      ch['device_id'] = null;
+    }
+    final res = await store.update(ent, id, ch);
+    if (res == null) return ApiResult.fail('Tidak ditemukan');
+    return ApiResult.success();
+  }
+
+  Future<ApiResult> deleteEntity(String ent, String id, {String? currentUserId, Map<String, dynamic>? actor}) async {
+    if (actor != null && !_isAdmin(actor)) {
+      return ApiResult.fail('Akses ditolak: hanya Admin');
+    }
+    if (ent == 'users' && id == currentUserId) {
+      return ApiResult.fail('Tidak dapat menghapus akun sendiri');
+    }
+    await store.update(ent, id, {'deleted': 1, 'active': '0'});
+    return ApiResult.success();
+  }
+
+  Future<({int added, int skipped})> importStudentsCsv(String csvContent) async {
+    final lines = const LineSplitter().convert(csvContent.replaceFirst('\uFEFF', ''));
+    final rows = lines
+        .where((l) => l.trim().isNotEmpty)
+        .map((l) => l.split(l.contains(';') ? ';' : ',').map((c) => c.trim()).toList())
+        .toList();
+    return _importStudentRows(rows);
+  }
+
+  Future<({int added, int skipped})> importStudentsExcel(Uint8List bytes) async {
+    final workbook = xl.Excel.decodeBytes(bytes);
+    final sheet = workbook.tables.values.first;
+    final rows = sheet.rows
+        .map((r) => r.map((c) => (c?.value?.toString() ?? '').trim()).toList())
+        .toList();
+    return _importStudentRows(rows);
+  }
+
+  Future<({int added, int skipped})> _importStudentRows(List<List<String>> rows) async {
+    var data = rows;
+    if (data.isNotEmpty && data.first.isNotEmpty && data.first.first.toLowerCase().startsWith('nis')) {
+      data = data.sublist(1);
+    }
+    var added = 0;
+    var skipped = 0;
+    for (final raw in data) {
+      final r = [...raw, ...List.filled(9, '')].take(9).toList();
+      if (r[0].isEmpty || r[1].isEmpty || r[2].isEmpty) {
+        skipped++;
+        continue;
+      }
+      if (await store.one('students', where: 'nis = ?', params: [r[0]]) != null) {
+        skipped++;
+        continue;
+      }
+      if (await store.one('kelas', where: 'name = ?', params: [r[2]]) == null) {
+        await store.put('kelas', {'name': r[2], 'jurusan': r[3], 'active': '1'});
+      }
+      await store.put('students', {
+        'nis': r[0],
+        'name': r[1],
+        'kelas': r[2],
+        'jurusan': r[3],
+        'absen_no': r[4],
+        'wali_name': r[5],
+        'wali_phone': r[6],
+        'guruwali_name': r[7],
+        'guruwali_phone': r[8],
+        'active': '1',
+      });
+      added++;
+    }
+    return (added: added, skipped: skipped);
+  }
+
+  // ---------------- Pengaturan & Log ----------------
+
+  Future<ApiResult> updateSchoolSettings({
+    required String schoolName,
+    required String latStr,
+    required String lngStr,
+    required String radiusStr,
+    required String cutoff,
+    String? waProvider,
+    String? waGatewayUrl,
+    String? waGatewayToken,
+    String? supabaseUrl,
+    String? supabaseKey,
+    Map<String, dynamic>? actor,
+  }) async {
+    if (actor != null && !_isAdmin(actor)) {
+      return ApiResult.fail('Akses ditolak: hanya Admin');
+    }
+    final lat = double.tryParse(latStr);
+    final lng = double.tryParse(lngStr);
+    final rad = double.tryParse(radiusStr);
+    final parts = cutoff.split(':');
+    final hh = parts.length == 2 ? int.tryParse(parts[0]) : null;
+    final mm = parts.length == 2 ? int.tryParse(parts[1]) : null;
+    if (lat == null ||
+        lng == null ||
+        rad == null ||
+        hh == null ||
+        mm == null ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180 ||
+        rad <= 0 ||
+        hh < 0 ||
+        hh >= 24 ||
+        mm < 0 ||
+        mm >= 60) {
+      return ApiResult.fail('Nilai pengaturan tidak valid');
+    }
+    await setSetting('school_lat', latStr);
+    await setSetting('school_lng', lngStr);
+    await setSetting('radius_m', radiusStr);
+    await setSetting('cutoff', '${hh.toString().padLeft(2, '0')}:${mm.toString().padLeft(2, '0')}');
+    if (schoolName.trim().isNotEmpty) {
+      await setSetting('school_name', schoolName.trim());
+    }
+    if (waProvider != null) {
+      await setSetting('wa_provider', waProvider.trim());
+    }
+    if (waGatewayUrl != null) {
+      await setSetting('wa_gateway_url', waGatewayUrl.trim());
+    }
+    if (waGatewayToken != null) {
+      await setSetting('wa_gateway_token', waGatewayToken.trim());
+    }
+    if (supabaseUrl != null) {
+      await setSetting('supabase_url', supabaseUrl.trim());
+    }
+    if (supabaseKey != null) {
+      await setSetting('supabase_key', supabaseKey.trim());
+    }
+    return ApiResult.success({}, 'Pengaturan disimpan');
+  }
+
+  /// Sinkronisasi ke Supabase REST API (push semua baris lokal ke Supabase).
+  Future<ApiResult> pushToSupabase({
+    Map<String, dynamic>? actor,
+    SupabaseRestClient? clientOverride,
+  }) async {
+    if (actor != null && !_isAdmin(actor)) {
+      return ApiResult.fail('Akses ditolak: hanya Admin');
+    }
+    final url = await getSetting('supabase_url');
+    final key = await getSetting('supabase_key');
+    if (clientOverride == null && (url.trim().isEmpty || key.trim().isEmpty)) {
+      return ApiResult.fail('URL dan Key Supabase belum diisi');
+    }
+    final client = clientOverride ?? SupabaseRestClient(baseUrl: url, apiKey: key);
+    var pushed = 0;
+    try {
+      for (final table in kStoreSchema.keys) {
+        final rows = await store.query(table, decryptFields: false, includeDeleted: true);
+        for (final r in rows) {
+          await client.upsert(table, r);
+          pushed++;
+        }
+      }
+      store.logEvent('Supabase Push: $pushed baris dikirim');
+      return ApiResult.success({'pushed': pushed}, '$pushed baris dikirim ke Supabase.');
+    } catch (e) {
+      store.logEvent('Supabase Push gagal: $e');
+      return ApiResult.fail('Gagal push ke Supabase: $e');
+    }
+  }
+
+  /// Tarik data dari Supabase REST API dengan verifikasi SHA-256.
+  Future<ApiResult> pullFromSupabase({
+    Map<String, dynamic>? actor,
+    SupabaseRestClient? clientOverride,
+  }) async {
+    if (actor != null && !_isAdmin(actor)) {
+      return ApiResult.fail('Akses ditolak: hanya Admin');
+    }
+    final url = await getSetting('supabase_url');
+    final key = await getSetting('supabase_key');
+    if (clientOverride == null && (url.trim().isEmpty || key.trim().isEmpty)) {
+      return ApiResult.fail('URL dan Key Supabase belum diisi');
+    }
+    final client = clientOverride ?? SupabaseRestClient(baseUrl: url, apiKey: key);
+    var copied = 0;
+    try {
+      for (final table in kStoreSchema.keys) {
+        final remoteRows = await client.select(table);
+        for (final raw in remoteRows) {
+          final r = Map<String, dynamic>.from(raw);
+          if (r['deleted'] is bool) {
+            r['deleted'] = (r['deleted'] as bool) ? 1 : 0;
+          } else {
+            r['deleted'] = int.tryParse(r['deleted']?.toString() ?? '0') ?? 0;
+          }
+          if (MultiNodeStore.makeHash(table, r) != r['row_hash']) {
+            store.logEvent('Baris rusak dari Supabase ($table) dilewati');
+            continue;
+          }
+          final existing = await store.get(table, r['id'].toString(), decryptFields: false);
+          final localTs = (existing?['updated_at'] as num?)?.toDouble() ?? 0.0;
+          final remoteTs = (r['updated_at'] as num?)?.toDouble() ?? 0.0;
+          if (existing == null || remoteTs > localTs) {
+            await store.put(table, r);
+            copied++;
+          }
+        }
+      }
+      store.logEvent('Supabase Pull: $copied baris disinkronkan');
+      return ApiResult.success({'copied': copied}, '$copied baris ditarik dari Supabase.');
+    } catch (e) {
+      store.logEvent('Supabase Pull gagal: $e');
+      return ApiResult.fail('Gagal pull dari Supabase: $e');
+    }
+  }
+
+  Future<({List<Map<String, dynamic>> rejections, List<Map<String, dynamic>> notifs})> getLogs() async {
+    final studs = await store.query('students');
+    final studNames = {for (final s in studs) s['id']: s['name']};
+    final rej = (await store.query('rejections', orderBy: 'ts DESC')).take(100).map((r) => {
+          'ts': r['ts'],
+          'siswa': studNames[r['student_id']] ?? '-',
+          'alasan': r['reason'],
+        }).toList();
+    final nt = (await store.query('notifs', orderBy: 'ts DESC')).take(100).map((r) => {
+          'ts': r['ts'],
+          'siswa': studNames[r['student_id']] ?? '-',
+          'kepada': r['to_name'],
+          'jenis': r['kind'],
+          'status': r['status'],
+          'pesan': r['message'],
+        }).toList();
+    return (rejections: rej, notifs: nt);
+  }
+
+  // ---------------- Wali Murid ----------------
+
+  Future<ApiResult> getWaliData(Map<String, dynamic> user) async {
+    final sid = user['student_id']?.toString() ?? '';
+    final s = await store.get('students', sid);
+    if (s == null) return ApiResult.fail('Akun belum tertaut ke siswa');
+    final rows = (await store.query(
+      'attendance',
+      where: 'student_id = ?',
+      params: [s['id']],
+      orderBy: 'date DESC',
+    ))
+        .take(60)
+        .toList();
+    return ApiResult.success({
+      'siswa': {'name': s['name'], 'kelas': s['kelas']},
+      'riwayat': rows,
+    });
+  }
+}

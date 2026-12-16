@@ -1,0 +1,13 @@
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+**/build/
+**/.dart_tool/
+**/sihadir_data/
+**/keys/
+*.db
+*.key
+.idea/
+.vscode/
+*.iml

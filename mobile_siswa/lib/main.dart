@@ -1,0 +1,668 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+
+import 'services/student_api.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const SiswaApp());
+}
+
+class SiswaApp extends StatelessWidget {
+  const SiswaApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'SIHADIR Siswa',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF0D3B8E)),
+        scaffoldBackgroundColor: const Color(0xFFF1F5F9),
+      ),
+      home: const SiswaHomePage(),
+    );
+  }
+}
+
+enum _Sec { loading, offline, register, home, scan, result, izin, history }
+
+class SiswaHomePage extends StatefulWidget {
+  const SiswaHomePage({super.key});
+
+  @override
+  State<SiswaHomePage> createState() => _SiswaHomePageState();
+}
+
+class _SiswaHomePageState extends State<SiswaHomePage> {
+  final _api = StudentApi();
+  _Sec _sec = _Sec.loading;
+  String _deviceId = '';
+  String _schoolName = 'SMKN 7 Surabaya';
+  double _schoolLat = -7.2575;
+  double _schoolLng = 112.7521;
+  String _cutoff = '07:00';
+  String _radiusM = '150';
+  Map<String, dynamic>? _student;
+  String? _err;
+
+  List<String> _kelasList = [];
+  String? _selKelas;
+  List<Map<String, dynamic>> _siswaList = [];
+  String? _selSiswaId;
+
+  MobileScannerController? _scannerCtrl;
+  bool _torchOn = false;
+  final _qrCtrl = TextEditingController();
+  final _latCtrl = TextEditingController(text: '-7.2575');
+  final _lngCtrl = TextEditingController(text: '112.7521');
+  bool _busy = false;
+  Map<String, dynamic>? _lastResult;
+
+  String _izinType = 'Izin';
+  final _izinDateCtrl = TextEditingController();
+  final _izinReasonCtrl = TextEditingController();
+  List<Map<String, dynamic>> _myIzin = [];
+  List<Map<String, dynamic>> _myHistory = [];
+
+  bool get _canUseLiveCamera =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS);
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  @override
+  void dispose() {
+    _scannerCtrl?.dispose();
+    _qrCtrl.dispose();
+    _latCtrl.dispose();
+    _lngCtrl.dispose();
+    _izinDateCtrl.dispose();
+    _izinReasonCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _init() async {
+    setState(() {
+      _sec = _Sec.loading;
+      _err = null;
+    });
+    _deviceId = await _api.getOrCreateDeviceId();
+    try {
+      final cfg = await _api.getConfig();
+      _schoolName = cfg['school']?.toString() ?? _schoolName;
+      _cutoff = cfg['cutoff']?.toString() ?? _cutoff;
+      _radiusM = cfg['radius_m']?.toString() ?? _radiusM;
+      _schoolLat = double.tryParse(cfg['school_lat']?.toString() ?? '') ?? _schoolLat;
+      _schoolLng = double.tryParse(cfg['school_lng']?.toString() ?? '') ?? _schoolLng;
+      _latCtrl.text = _schoolLat.toString();
+      _lngCtrl.text = _schoolLng.toString();
+
+      final st = await _api.deviceStatus(_deviceId);
+      if (st['registered'] == true) {
+        setState(() {
+          _student = Map<String, dynamic>.from(st['student'] as Map);
+          _sec = _Sec.home;
+        });
+      } else {
+        final ks = await _api.getPublicKelas();
+        setState(() {
+          _student = null;
+          _kelasList = ks;
+          _selKelas = ks.isNotEmpty ? ks.first : null;
+          _sec = _Sec.register;
+        });
+        await _loadSiswa();
+      }
+    } catch (e) {
+      setState(() {
+        _err = 'Tidak dapat terhubung ke server: $e';
+        _sec = _Sec.offline;
+      });
+    }
+  }
+
+  Future<void> _loadSiswa() async {
+    if (_selKelas == null) return;
+    final list = await _api.getPublicSiswa(_selKelas!);
+    setState(() {
+      _siswaList = list;
+      _selSiswaId = list.isNotEmpty ? list.first['id'].toString() : null;
+    });
+  }
+
+  void _openScanner() {
+    if (_canUseLiveCamera) {
+      _scannerCtrl?.dispose();
+      _scannerCtrl = MobileScannerController();
+      _torchOn = false;
+    }
+    setState(() {
+      _busy = false;
+      _sec = _Sec.scan;
+    });
+  }
+
+  void _closeScanner() {
+    _scannerCtrl?.dispose();
+    _scannerCtrl = null;
+    setState(() => _sec = _Sec.home);
+  }
+
+  Future<void> _register() async {
+    if (_selSiswaId == null) return;
+    final res = await _api.registerDevice(_deviceId, _selSiswaId!);
+    if (!mounted) return;
+    if (res['ok'] == true) {
+      await _init();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res['message']?.toString() ?? 'Gagal mendaftar'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  Future<void> _submitQr(String qr) async {
+    if (_busy || qr.trim().isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final res = await _api.submitAbsen(
+        deviceId: _deviceId,
+        qr: qr.trim(),
+        lat: double.tryParse(_latCtrl.text) ?? _schoolLat,
+        lng: double.tryParse(_lngCtrl.text) ?? _schoolLng,
+      );
+      _scannerCtrl?.dispose();
+      _scannerCtrl = null;
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _lastResult = res;
+        _sec = _Sec.result;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengirim: $e'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  Future<void> _logoutStudent() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Keluar dari Akun Siswa'),
+        content: const Text('Anda akan keluar dari sesi siswa saat ini dan kembali ke pemilihan identitas.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Keluar'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      _scannerCtrl?.dispose();
+      _scannerCtrl = null;
+      await _api.resetDeviceSession();
+      await _init();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0D3B8E),
+        foregroundColor: Colors.white,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('SIHADIR · $_schoolName', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            Text(
+              _student != null
+                  ? '${_student!['name']} · ${_student!['kelas']}'
+                  : 'Aplikasi Absensi Siswa',
+              style: const TextStyle(fontSize: 12, color: Color(0xFFCFDCFF)),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(tooltip: 'Muat ulang', icon: const Icon(Icons.refresh), onPressed: _init),
+          if (_student != null)
+            IconButton(
+              tooltip: 'Keluar',
+              icon: const Icon(Icons.logout),
+              onPressed: _logoutStudent,
+            ),
+        ],
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: _buildBody(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    switch (_sec) {
+      case _Sec.loading:
+        return const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()));
+
+      case _Sec.offline:
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(Icons.cloud_off, size: 54, color: Colors.red),
+                const SizedBox(height: 12),
+                Text(_err ?? 'Server tidak terjangkau', textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                FilledButton(onPressed: _init, child: const Text('Coba Lagi')),
+              ],
+            ),
+          ),
+        );
+
+      case _Sec.register:
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(Icons.verified_user_outlined, size: 44, color: Color(0xFF0D3B8E)),
+                const SizedBox(height: 10),
+                const Text('Konfirmasi Identitas', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                const Text(
+                  'Pilih kelas dan namamu. Perangkat ini akan ditautkan tanpa perlu login akun.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+                ),
+                const SizedBox(height: 18),
+                DropdownButtonFormField<String>(
+                  initialValue: _selKelas,
+                  decoration: const InputDecoration(labelText: 'Kelas', border: OutlineInputBorder()),
+                  items: _kelasList.map((k) => DropdownMenuItem(value: k, child: Text(k))).toList(),
+                  onChanged: (v) async {
+                    setState(() => _selKelas = v);
+                    await _loadSiswa();
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: _selSiswaId,
+                  decoration: const InputDecoration(labelText: 'Nama Siswa', border: OutlineInputBorder()),
+                  items: _siswaList
+                      .map((s) => DropdownMenuItem<String>(
+                            value: s['id'].toString(),
+                            child: Text('${s['absen_no']}. ${s['name']}'),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setState(() => _selSiswaId = v),
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  height: 48,
+                  child: FilledButton(
+                    onPressed: _selSiswaId == null ? null : _register,
+                    child: const Text('Ini Saya — Tautkan Perangkat'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+      case _Sec.home:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Info Bar Jam Masuk & Radius
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    Column(
+                      children: [
+                        const Text('Jam Masuk', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                        Text('$_cutoff WIB', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      ],
+                    ),
+                    Container(width: 1, height: 30, color: const Color(0xFFE2E8F0)),
+                    Column(
+                      children: [
+                        const Text('Radius Sekolah', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                        Text('$_radiusM meter', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            // Main Scan CTA Card
+            InkWell(
+              onTap: _openScanner,
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF0D3B8E), Color(0xFF1E40AF)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Column(
+                  children: [
+                    Icon(Icons.qr_code_scanner_rounded, size: 64, color: Colors.white),
+                    SizedBox(height: 12),
+                    Text('Scan QR & Absen', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold)),
+                    SizedBox(height: 4),
+                    Text('Ketuk untuk membuka kamera pemindai QR', style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 13)),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+                    icon: const Icon(Icons.note_add_outlined),
+                    label: const Text('Izin / Sakit'),
+                    onPressed: () async {
+                      final n = DateTime.now();
+                      _izinDateCtrl.text =
+                          '${n.year.toString().padLeft(4, '0')}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
+                      final list = await _api.getMyIzin(_deviceId);
+                      if (!mounted) return;
+                      setState(() {
+                        _myIzin = list;
+                        _sec = _Sec.izin;
+                      });
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
+                    icon: const Icon(Icons.history),
+                    label: const Text('Riwayat'),
+                    onPressed: () async {
+                      final list = await _api.getHistory(_deviceId);
+                      if (!mounted) return;
+                      setState(() {
+                        _myHistory = list;
+                        _sec = _Sec.history;
+                      });
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFDC2626),
+                side: const BorderSide(color: Color(0xFFFEE2E2)),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+              icon: const Icon(Icons.logout, size: 18),
+              label: const Text('Keluar'),
+              onPressed: _logoutStudent,
+            ),
+          ],
+        );
+
+      case _Sec.scan:
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Kamera Scan QR Code', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                    if (_canUseLiveCamera)
+                      IconButton(
+                        tooltip: 'Lampu Flash',
+                        icon: Icon(_torchOn ? Icons.flash_on : Icons.flash_off),
+                        onPressed: () {
+                          _scannerCtrl?.toggleTorch();
+                          setState(() => _torchOn = !_torchOn);
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                // Camera Viewfinder (Selalu tampil: Live Camera di HP Android/iOS, Preview Frame di Desktop)
+                SizedBox(
+                  height: 270,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (_canUseLiveCamera && _scannerCtrl != null)
+                          MobileScanner(
+                            controller: _scannerCtrl,
+                            onDetect: (cap) {
+                              final code = cap.barcodes.firstOrNull?.rawValue;
+                              if (code != null && !_busy) _submitQr(code);
+                            },
+                          )
+                        else
+                          Container(
+                            color: const Color(0xFF0F172A),
+                            child: const Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.videocam_outlined, size: 48, color: Colors.white54),
+                                SizedBox(height: 8),
+                                Text(
+                                  'Preview Kamera QR (Android / iOS)',
+                                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                                ),
+                                SizedBox(height: 4),
+                                Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 24),
+                                  child: Text(
+                                    'Kamera aktif otomatis di HP Android/iOS. Di Windows, ketik token QR di bawah.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(color: Colors.white60, fontSize: 12),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        // Viewfinder Overlay Frame
+                        Center(
+                          child: Container(
+                            width: 185,
+                            height: 185,
+                            decoration: BoxDecoration(
+                              border: Border.all(color: const Color(0xFF38BDF8), width: 2.5),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _qrCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Atau ketik kode QR manual',
+                    prefixIcon: Icon(Icons.qr_code),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _latCtrl,
+                        decoration: const InputDecoration(labelText: 'Lat GPS', border: OutlineInputBorder(), isDense: true),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _lngCtrl,
+                        decoration: const InputDecoration(labelText: 'Lng GPS', border: OutlineInputBorder(), isDense: true),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: _busy ? null : () => _submitQr(_qrCtrl.text),
+                  child: Text(_busy ? 'Memvalidasi QR & GPS...' : 'Kirim Absensi'),
+                ),
+                TextButton(onPressed: _closeScanner, child: const Text('Batal')),
+              ],
+            ),
+          ),
+        );
+
+      case _Sec.result:
+        final ok = _lastResult?['ok'] == true;
+        final status = _lastResult?['status']?.toString() ?? 'Ditolak';
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Icon(
+                  ok ? Icons.check_circle : Icons.block,
+                  size: 60,
+                  color: ok ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  ok ? status : 'Ditolak',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Text(_lastResult?['message']?.toString() ?? '', textAlign: TextAlign.center),
+                const SizedBox(height: 20),
+                FilledButton(onPressed: () => setState(() => _sec = _Sec.home), child: const Text('Selesai')),
+              ],
+            ),
+          ),
+        );
+
+      case _Sec.izin:
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Ajukan Izin / Sakit', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: _izinType,
+                  decoration: const InputDecoration(labelText: 'Jenis', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: 'Izin', child: Text('Izin')),
+                    DropdownMenuItem(value: 'Sakit', child: Text('Sakit')),
+                  ],
+                  onChanged: (v) => setState(() => _izinType = v ?? 'Izin'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _izinDateCtrl,
+                  decoration: const InputDecoration(labelText: 'Tanggal', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _izinReasonCtrl,
+                  decoration: const InputDecoration(labelText: 'Alasan', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
+                FilledButton(
+                  onPressed: () async {
+                    final res = await _api.submitIzin(
+                      deviceId: _deviceId,
+                      type: _izinType,
+                      date: _izinDateCtrl.text,
+                      reason: _izinReasonCtrl.text,
+                    );
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(res['message']?.toString() ?? '')),
+                    );
+                    final list = await _api.getMyIzin(_deviceId);
+                    setState(() => _myIzin = list);
+                  },
+                  child: const Text('Kirim'),
+                ),
+                const Divider(height: 24),
+                ..._myIzin.map((l) => ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('${l['date']} · ${l['type']}'),
+                      trailing: Text(l['status'].toString()),
+                    )),
+                OutlinedButton(onPressed: () => setState(() => _sec = _Sec.home), child: const Text('Kembali')),
+              ],
+            ),
+          ),
+        );
+
+      case _Sec.history:
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Riwayat Absensi', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                ..._myHistory.map((h) => ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('${h['date']} ${h['time']}'),
+                      trailing: Text(h['status'].toString()),
+                    )),
+                const SizedBox(height: 10),
+                OutlinedButton(onPressed: () => setState(() => _sec = _Sec.home), child: const Text('Kembali')),
+              ],
+            ),
+          ),
+        );
+    }
+  }
+}
