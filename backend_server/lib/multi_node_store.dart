@@ -5,6 +5,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
 
 import 'crypto_utils.dart';
+import 'supabase_client.dart';
 
 const List<String> kStoreNodes = ['lokal', 'cloud1', 'cloud2', 'cloud3', 'cloud4'];
 
@@ -12,17 +13,8 @@ const Map<String, List<String>> kStoreSchema = {
   'users': ['username', 'pw_hash', 'role', 'jurusan', 'name', 'phone', 'student_id', 'active'],
   'kelas': ['name', 'jurusan', 'active'],
   'students': [
-    'nis',
-    'name',
-    'kelas',
-    'jurusan',
-    'absen_no',
-    'wali_name',
-    'wali_phone',
-    'guruwali_name',
-    'guruwali_phone',
-    'device_id',
-    'active',
+    'nis', 'name', 'kelas', 'jurusan', 'absen_no', 'wali_name', 'wali_phone',
+    'guruwali_name', 'guruwali_phone', 'device_id', 'last_active_at', 'active',
   ],
   'settings': ['value'],
   'attendance': ['student_id', 'date', 'time', 'status', 'lat', 'lng', 'distance', 'device_id'],
@@ -50,11 +42,7 @@ class NodeVerifyReport {
   final String status; // 'ok', 'RUSAK', 'mati'
   final int rows;
   final int badHashes;
-  const NodeVerifyReport({
-    required this.status,
-    this.rows = 0,
-    this.badHashes = 0,
-  });
+  const NodeVerifyReport({required this.status, this.rows = 0, this.badHashes = 0});
 }
 
 /// Penyimpanan multi-node SQLite:
@@ -70,7 +58,32 @@ class MultiNodeStore {
   final _uuid = const Uuid();
 
   String activeNode = 'lokal';
+  String? _supabaseUrl;
+  String? _supabaseKey;
   static bool _ffiInitialized = false;
+
+  /// Alias kompatibilitas untuk lapisan layanan backend Dart.
+  String get active => activeNode;
+
+  bool alive(String node) => isAlive(node);
+
+  /// Muat konfigurasi Supabase dari tabel settings.
+  void _loadSupabaseConfig() {
+    // Diambil saat dibutuhkan dari tabel settings via ambilSupabaseConfig();
+    // disimpan di sini sebagai cache jika sudah ada.
+    _supabaseUrl = null;
+    _supabaseKey = null;
+  }
+
+  /// Ambil konfigurasi Supabase dari node lokal (settings).
+  Future<Map<String, String?>> ambilSupabaseConfig() async {
+    final urlRow = await one('settings', where: "id='supabase_url'");
+    final keyRow = await one('settings', where: "id='supabase_key'");
+    return {
+      'url': urlRow?['value'] as String?,
+      'key': keyRow?['value'] as String?,
+    };
+  }
 
   MultiNodeStore._({required this.dataDir, required this.crypto});
 
@@ -136,6 +149,12 @@ class MultiNodeStore {
     }
     await db.execute('CREATE INDEX IF NOT EXISTS ix_att ON attendance(date, student_id)');
     await db.execute('CREATE INDEX IF NOT EXISTS ix_stu_dev ON students(device_id)');
+    // Migration: tambahkan kolom last_active_at jika belum ada (database lama)
+    final existingCols = await db.rawQuery('PRAGMA table_info(students)');
+    final hasLastActive = existingCols.any((r) => r['name'] == 'last_active_at');
+    if (!hasLastActive) {
+      await db.execute('ALTER TABLE students ADD COLUMN last_active_at TEXT');
+    }
   }
 
   bool isAlive(String node) {
@@ -144,8 +163,7 @@ class MultiNodeStore {
 
   void logEvent(String msg) {
     final now = DateTime.now();
-    final ts =
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+    final ts = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
     events.add(StoreEvent(ts: ts, msg: msg));
     if (events.length > 50) {
       events.removeRange(0, events.length - 50);
@@ -426,6 +444,40 @@ class MultiNodeStore {
   Future<void> tamperRowForTest(String node, String table, String id, Map<String, Object?> changes) async {
     final db = await _conn(node);
     await db.update(table, changes, where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// Tarik semua baris dari Supabase ke node lokal (sinkronisasi satu arah).
+  Future<int> pullFromSupabase(SupabaseRestClient client) async {
+    var copied = 0;
+    final lokal = await _conn('lokal');
+    for (final table in kStoreSchema.keys) {
+      try {
+        final rows = await client.select(table);
+        for (final r in rows) {
+          final id = r['id'];
+          if (id == null) continue;
+          final existing = await lokal.query(table, where: 'id = ?', whereArgs: [id]);
+          final rMap = Map<String, dynamic>.from(r);
+          rMap['updated_at'] = (rMap['updated_at'] as num?)?.toDouble() ?? DateTime.now().microsecondsSinceEpoch / 1000000.0;
+          if (existing.isEmpty) {
+            await _upsert('lokal', table, rMap);
+            copied++;
+          } else {
+            final cur = existing.first;
+            final curTs = (cur['updated_at'] as num?)?.toDouble() ?? 0.0;
+            final newTs = (rMap['updated_at'] as num?)?.toDouble() ?? 0.0;
+            if (newTs > curTs) {
+              await _upsert('lokal', table, rMap);
+              copied++;
+            }
+          }
+        }
+      } catch (e) {
+        logEvent('Pull Supabase gagal untuk $table: $e');
+      }
+    }
+    await reconcile();
+    return copied;
   }
 
   Future<void> closeAll() async {
