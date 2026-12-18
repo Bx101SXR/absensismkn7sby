@@ -3,7 +3,7 @@ description: SIHADIR Backend REST API (Dart, Multi-Node SQLite/Supabase, AES-256
 version: 1.0.0
 
 environment:
-  sdk: ^3.14.0
+  sdk: '>=3.13.0 <4.0.0'
 
 dependencies:
   crypto: ^3.0.7

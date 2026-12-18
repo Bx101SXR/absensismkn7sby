@@ -1,3 +1,5 @@
+import 'dart:math';
+
 enum DemoLocationMode {
   inSchool,
   outsideSchool,
@@ -48,5 +50,33 @@ class LocationService {
           isMock: customMock,
         );
     }
+  }
+
+  /// Hitung jarak haversine (meter) antara dua titik. Validasi koordinat
+  /// agar tidak NaN/Infinity dan dalam rentang -90..90 / -180..180.
+  static double haversineMeters(
+    double lat1,
+    double lon1,
+    double lat2,
+    double lon2,
+  ) {
+    for (final v in [lat1, lat2]) {
+      if (!v.isFinite || v < -90.0 || v > 90.0) {
+        throw ArgumentError('latitude tidak valid: $v');
+      }
+    }
+    for (final v in [lon1, lon2]) {
+      if (!v.isFinite || v < -180.0 || v > 180.0) {
+        throw ArgumentError('longitude tidak valid: $v');
+      }
+    }
+    const R = 6371000.0;
+    final p1 = lat1 * pi / 180;
+    final p2 = lat2 * pi / 180;
+    final dp = (lat2 - lat1) * pi / 180;
+    final dl = (lon2 - lon1) * pi / 180;
+    final a = sin(dp / 2) * sin(dp / 2) +
+        cos(p1) * cos(p2) * sin(dl / 2) * sin(dl / 2);
+    return 2 * R * asin(sqrt(a));
   }
 }
