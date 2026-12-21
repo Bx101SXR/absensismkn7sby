@@ -19,7 +19,6 @@ const Map<String, List<String>> kStoreSchema = {
   'settings': ['value'],
   'attendance': ['student_id', 'date', 'time', 'checkout_time', 'status', 'lat', 'lng', 'distance', 'device_id'],
   'holidays': ['date', 'name', 'active'],
-  'teacher_attendance': ['user_id', 'date', 'time', 'checkout_time', 'status', 'lat', 'lng'],
   'rejections': ['student_id', 'device_id', 'reason', 'ts', 'lat', 'lng'],
   'leaves': ['student_id', 'date', 'type', 'reason', 'status', 'decided_by'],
   'notifs': ['student_id', 'kind', 'to_name', 'to_phone', 'message', 'status', 'ts'],
@@ -30,7 +29,6 @@ const Map<String, List<String>> kEncryptedFields = {
   'users': ['phone'],
   'students': ['wali_phone', 'guruwali_phone'],
   'attendance': ['lat', 'lng'],
-  'teacher_attendance': ['lat', 'lng'],
   'rejections': ['lat', 'lng'],
   'notifs': ['to_phone'],
 };

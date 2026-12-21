@@ -184,7 +184,7 @@ void main() {
     }
   });
 
-  test('Check-out (Pulang), Holidays/Workdays, and Teacher Attendance', () async {
+  test('Check-out (Pulang) and Holidays/Workdays for students', () async {
     final adminLogin = jsonDecode((await http.post(
       Uri.parse('$baseUrl/api/login'),
       headers: {'Content-Type': 'application/json'},
@@ -252,22 +252,5 @@ void main() {
       body: jsonEncode({'date': '2026-12-25'}),
     )).body);
     expect(alpaHol['alpa'], 0);
-
-    // 4. Teacher attendance check-in & check-out
-    service.nowOverride = DateTime(2026, 12, 21, 6, 55, 0);
-    final gIn = jsonDecode((await http.post(
-      Uri.parse('$baseUrl/api/guru/absen'),
-      headers: {'Authorization': 'Bearer $adminToken'},
-    )).body);
-    expect(gIn['ok'], isTrue);
-    expect(gIn['status'], 'Hadir');
-
-    service.nowOverride = DateTime(2026, 12, 21, 15, 30, 0);
-    final gOut = jsonDecode((await http.post(
-      Uri.parse('$baseUrl/api/guru/absen'),
-      headers: {'Authorization': 'Bearer $adminToken'},
-    )).body);
-    expect(gOut['ok'], isTrue);
-    expect(gOut['status'], 'Pulang');
   });
 }
