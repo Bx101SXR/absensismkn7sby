@@ -136,7 +136,6 @@ class _DashboardShellState extends State<DashboardShell> {
       if (role == 'guru' || role == 'bk' || role == 'admin') ...[
         ('rekap', Icons.dashboard_rounded, 'Dashboard & Rekap'),
         ('izin', Icons.event_note_rounded, 'Izin & Sakit'),
-        ('guru_absen', Icons.badge_rounded, 'Absensi Guru'),
       ],
       if (role == 'admin') ...[
         ('master', Icons.people_alt_rounded, 'Data Master'),
@@ -305,7 +304,6 @@ class _DashboardShellState extends State<DashboardShell> {
                   child: switch (_route) {
                     'rekap' => _RekapPage(api: _api, role: role),
                     'izin' => _IzinPage(api: _api),
-                    'guru_absen' => _GuruAbsenPage(api: _api),
                     'master' => _MasterPage(api: _api),
                     'pengaturan' => _PengaturanPage(api: _api),
                     'log' => _LogPage(api: _api),
@@ -1226,107 +1224,6 @@ class _MasterPageState extends State<_MasterPage> with SingleTickerProviderState
                     ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-// ============================================================================
-// 7. ABSENSI GURU PAGE
-// ============================================================================
-class _GuruAbsenPage extends StatefulWidget {
-  final DashboardApi api;
-  const _GuruAbsenPage({required this.api});
-
-  @override
-  State<_GuruAbsenPage> createState() => _GuruAbsenPageState();
-}
-
-class _GuruAbsenPageState extends State<_GuruAbsenPage> {
-  List<Map<String, dynamic>> _rows = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() => _loading = true);
-    final r = await widget.api.getJson('/api/guru/absen');
-    if (!mounted) return;
-    setState(() {
-      _rows = List<Map<String, dynamic>>.from(r['rows'] as List? ?? []);
-      _loading = false;
-    });
-  }
-
-  Future<void> _checkInOrOut() async {
-    final r = await widget.api.postJson('/api/guru/absen', {});
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(r['message']?.toString() ?? ''),
-        backgroundColor: r['ok'] == true ? _C.ok : _C.err,
-      ),
-    );
-    _load();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('Absensi & Rekap Kehadiran Guru', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  FilledButton.icon(
-                    icon: const Icon(Icons.fingerprint, size: 18),
-                    label: const Text('Catat Absen Masuk / Pulang'),
-                    onPressed: _checkInOrOut,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              if (_loading)
-                const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
-              else if (_rows.isEmpty)
-                const Text('Belum ada data absensi guru.', style: TextStyle(color: _C.muted))
-              else
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: DataTable(
-                    columns: const [
-                      DataColumn(label: Text('Nama')),
-                      DataColumn(label: Text('Peran')),
-                      DataColumn(label: Text('Tanggal')),
-                      DataColumn(label: Text('Masuk')),
-                      DataColumn(label: Text('Pulang')),
-                      DataColumn(label: Text('Status')),
-                    ],
-                    rows: _rows
-                        .map((r) => DataRow(cells: [
-                              DataCell(Text(r['name'].toString())),
-                              DataCell(Text(r['role'].toString().toUpperCase())),
-                              DataCell(Text(r['date'].toString())),
-                              DataCell(Text(r['time'].toString())),
-                              DataCell(Text((r['checkout_time'] ?? '-').toString())),
-                              DataCell(_StatusPill(r['status'].toString())),
-                            ]))
-                        .toList(),
-                  ),
-                ),
-            ],
-          ),
         ),
       ),
     );

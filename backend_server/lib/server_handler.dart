@@ -448,18 +448,6 @@ class SihadirHttpHandler {
         final r = await service.deleteHoliday(id, actor: u);
         return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message});
       }
-      if (method == 'POST' && path == '/api/guru/absen') {
-        final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
-        if (u == null) return;
-        final r = await service.submitTeacherAbsen(u);
-        return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message, ...r.data});
-      }
-      if (method == 'GET' && path == '/api/guru/absen') {
-        final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
-        if (u == null) return;
-        final date = req.uri.queryParameters['date'];
-        return _json(res, 200, {'ok': true, 'rows': await service.listTeacherAttendance(date: date)});
-      }
 
       // ---------- Master CRUD ----------
       if (method == 'POST' && path == '/api/admin/import') {
