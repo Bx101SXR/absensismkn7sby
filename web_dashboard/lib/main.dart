@@ -101,7 +101,7 @@ class _DashboardShellState extends State<DashboardShell> {
         final r = await _api.getJson('/api/me');
         if (r['ok'] == true) {
           _user = Map<String, dynamic>.from(r['user'] as Map);
-          _route = _user!['role'] == 'admin' ? 'rekap' : 'rekap';
+          _route = _user!['role'] == 'wali' ? 'wali' : 'rekap';
         }
       } catch (_) {}
     }
@@ -126,7 +126,7 @@ class _DashboardShellState extends State<DashboardShell> {
         api: _api,
         onLoggedIn: (u) => setState(() {
           _user = u;
-          _route = 'rekap';
+          _route = u['role'] == 'wali' ? 'wali' : 'rekap';
         }),
       );
     }
@@ -142,9 +142,17 @@ class _DashboardShellState extends State<DashboardShell> {
         ('pengaturan', Icons.settings_rounded, 'Pengaturan & QR'),
       ],
       if (role == 'bk' || role == 'admin') ('log', Icons.history_edu_rounded, 'Log & Audit'),
+      if (role == 'wali') ('wali', Icons.child_care_rounded, 'Anak Saya'),
     ];
 
-    final currentTitle = menuItems.firstWhere((e) => e.$1 == _route, orElse: () => menuItems.first).$3;
+    final currentTitle = menuItems
+        .firstWhere(
+          (e) => e.$1 == _route,
+          orElse: () => menuItems.isEmpty
+              ? ('', Icons.dashboard_rounded, 'SIHADIR')
+              : menuItems.first,
+        )
+        .$3;
     final isWide = MediaQuery.of(context).size.width >= 900;
 
     final sidebar = Container(
@@ -307,6 +315,7 @@ class _DashboardShellState extends State<DashboardShell> {
                     'master' => _MasterPage(api: _api),
                     'pengaturan' => _PengaturanPage(api: _api),
                     'log' => _LogPage(api: _api),
+                    'wali' => _WaliPage(api: _api),
                     _ => _RekapPage(api: _api, role: role),
                   },
                 ),
@@ -1718,6 +1727,90 @@ class _LogPageState extends State<_LogPage> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// 7. ANAK SAYA (WALI MURID) PAGE
+// ============================================================================
+class _WaliPage extends StatefulWidget {
+  final DashboardApi api;
+  const _WaliPage({required this.api});
+
+  @override
+  State<_WaliPage> createState() => _WaliPageState();
+}
+
+class _WaliPageState extends State<_WaliPage> {
+  bool _loading = true;
+  String? _err;
+  Map<String, dynamic>? _siswa;
+  List<Map<String, dynamic>> _riwayat = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final r = await widget.api.getJson('/api/wali');
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      if (r['ok'] == true) {
+        _siswa = Map<String, dynamic>.from(r['siswa'] as Map);
+        _riwayat = List<Map<String, dynamic>>.from(r['riwayat'] as List? ?? []);
+        _err = null;
+      } else {
+        _err = r['message']?.toString() ?? 'Gagal memuat data anak';
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: _err != null
+              ? Text(_err!, style: const TextStyle(color: _C.err))
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Anak Saya: ${_siswa?['name'] ?? '-'} (${_siswa?['kelas'] ?? '-'})',
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
+                        IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (_riwayat.isEmpty)
+                      const Text('Belum ada riwayat kehadiran.', style: TextStyle(color: _C.muted))
+                    else
+                      ..._riwayat.map((r) {
+                        final co = r['checkout_time']?.toString() ?? '';
+                        final sub = co.isNotEmpty ? 'Masuk: ${r['time']} · Pulang: $co' : 'Masuk: ${r['time']}';
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(r['date'].toString()),
+                          subtitle: Text(sub),
+                          trailing: _StatusPill(r['status'].toString()),
+                        );
+                      }),
+                  ],
+                ),
+        ),
       ),
     );
   }
