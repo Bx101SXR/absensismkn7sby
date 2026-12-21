@@ -555,11 +555,16 @@ class SihadirService {
         "di sekolah pukul ${timeStr.substring(0, 5)} WIB, ${n.day.toString().padLeft(2, '0')}/${n.month.toString().padLeft(2, '0')}/${n.year}.";
     await _notifyStudent(s, status, msg);
 
+    // 5. Putar QR token otomatis setelah digunakan 1 siswa
+    //    (data siswa per kelas/jurusan tidak ikut berubah).
+    await regenerateQrToken();
+
     return ApiResult.success({
       'result': status,
       'status': status,
       'time': timeStr,
       'distance': dist.round(),
+      'qr_rotated': true,
     }, 'Absensi berhasil: $status');
   }
 

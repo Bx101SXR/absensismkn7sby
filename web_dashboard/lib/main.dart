@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -1239,6 +1240,7 @@ class _PengaturanPage extends StatefulWidget {
 }
 
 class _PengaturanPageState extends State<_PengaturanPage> {
+  Timer? _qrTimer;
   String _qrToken = '';
   String _activeNode = '';
   List<Map<String, dynamic>> _nodes = [];
@@ -1255,6 +1257,31 @@ class _PengaturanPageState extends State<_PengaturanPage> {
   void initState() {
     super.initState();
     _load();
+    _qrTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollQr());
+  }
+
+  @override
+  void dispose() {
+    _qrTimer?.cancel();
+    _schoolCtrl.dispose();
+    _latCtrl.dispose();
+    _lngCtrl.dispose();
+    _radCtrl.dispose();
+    _cutoffCtrl.dispose();
+    _waUrlCtrl.dispose();
+    _sbUrlCtrl.dispose();
+    _sbKeyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pollQr() async {
+    try {
+      final r = await widget.api.getJson('/api/admin/qr');
+      final tok = r['qr_token']?.toString() ?? '';
+      if (mounted && tok.isNotEmpty && tok != _qrToken) {
+        setState(() => _qrToken = tok);
+      }
+    } catch (_) {}
   }
 
   Future<void> _load() async {
@@ -1347,6 +1374,12 @@ class _PengaturanPageState extends State<_PengaturanPage> {
                   child: Column(
                     children: [
                       const Text('QR Code Absensi Sekolah', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Otomatis berganti setelah dipakai 1 siswa (refresh tiap 3 detik)',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: _C.muted),
+                      ),
                       const SizedBox(height: 12),
                       if (_qrToken.isNotEmpty) QrImageView(data: _qrToken, size: 190, backgroundColor: Colors.white),
                       const SizedBox(height: 8),

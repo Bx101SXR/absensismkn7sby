@@ -106,4 +106,81 @@ void main() {
     expect(pdfResp.statusCode, 200);
     expect(pdfResp.bodyBytes.length, greaterThan(100));
   });
+
+  test('Single-use QR auto-rotates after 1 student & student kelas/jurusan stay unchanged', () async {
+    final adminLogin = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'username': 'admin', 'password': 'admin123'}),
+    )).body);
+    final adminToken = adminLogin['token'].toString();
+
+    final beforeStudents = List<Map<String, dynamic>>.from(jsonDecode((await http.get(
+      Uri.parse('$baseUrl/api/admin/students'),
+      headers: {'Authorization': 'Bearer $adminToken'},
+    )).body)['rows'] as List);
+
+    final s1 = beforeStudents[0];
+    final s2 = beforeStudents[1];
+    const dev1 = 'device-rotate-111';
+    const dev2 = 'device-rotate-222';
+
+    await http.post(
+      Uri.parse('$baseUrl/api/device/register'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev1, 'student_id': s1['id']}),
+    );
+    await http.post(
+      Uri.parse('$baseUrl/api/device/register'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev2, 'student_id': s2['id']}),
+    );
+
+    final qr1 = jsonDecode((await http.get(
+      Uri.parse('$baseUrl/api/admin/qr'),
+      headers: {'Authorization': 'Bearer $adminToken'},
+    )).body)['qr_token'].toString();
+
+    // Student 1 scans qr1 -> succeeds and rotates QR
+    final abs1 = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/absen'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev1, 'qr': qr1, 'lat': -7.2575, 'lng': 112.7521}),
+    )).body);
+    expect(abs1['ok'], isTrue);
+    expect(abs1['qr_rotated'], isTrue);
+
+    final qr2 = jsonDecode((await http.get(
+      Uri.parse('$baseUrl/api/admin/qr'),
+      headers: {'Authorization': 'Bearer $adminToken'},
+    )).body)['qr_token'].toString();
+    expect(qr2, isNot(qr1));
+
+    // Student 2 tries old qr1 -> rejected!
+    final abs2Old = await http.post(
+      Uri.parse('$baseUrl/api/absen'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev2, 'qr': qr1, 'lat': -7.2575, 'lng': 112.7521}),
+    );
+    expect(abs2Old.statusCode, 422);
+
+    // Student 2 scans new qr2 -> succeeds!
+    final abs2New = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/absen'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev2, 'qr': qr2, 'lat': -7.2575, 'lng': 112.7521}),
+    )).body);
+    expect(abs2New['ok'], isTrue);
+
+    // Student kelas & jurusan remain identical
+    final afterStudents = List<Map<String, dynamic>>.from(jsonDecode((await http.get(
+      Uri.parse('$baseUrl/api/admin/students'),
+      headers: {'Authorization': 'Bearer $adminToken'},
+    )).body)['rows'] as List);
+    expect(afterStudents.length, beforeStudents.length);
+    for (var i = 0; i < beforeStudents.length; i++) {
+      expect(afterStudents[i]['kelas'], beforeStudents[i]['kelas']);
+      expect(afterStudents[i]['jurusan'], beforeStudents[i]['jurusan']);
+    }
+  });
 }

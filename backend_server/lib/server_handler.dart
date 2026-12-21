@@ -359,6 +359,11 @@ class SihadirHttpHandler {
         );
         return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message});
       }
+      if (method == 'GET' && path == '/api/admin/qr') {
+        final u = await _requireAuth(req, res, ['admin']);
+        if (u == null) return;
+        return _json(res, 200, {'ok': true, 'qr_token': await service.ensureQrToken()});
+      }
       if (method == 'POST' && path == '/api/admin/qr/regenerate') {
         final u = await _requireAuth(req, res, ['admin']);
         if (u == null) return;
