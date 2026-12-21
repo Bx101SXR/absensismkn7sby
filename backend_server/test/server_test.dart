@@ -183,4 +183,91 @@ void main() {
       expect(afterStudents[i]['jurusan'], beforeStudents[i]['jurusan']);
     }
   });
+
+  test('Check-out (Pulang), Holidays/Workdays, and Teacher Attendance', () async {
+    final adminLogin = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'username': 'admin', 'password': 'admin123'}),
+    )).body);
+    final adminToken = adminLogin['token'].toString();
+
+    final students = List<Map<String, dynamic>>.from(jsonDecode((await http.get(
+      Uri.parse('$baseUrl/api/admin/students'),
+      headers: {'Authorization': 'Bearer $adminToken'},
+    )).body)['rows'] as List);
+    const devId = 'device-checkout-123';
+    await http.post(
+      Uri.parse('$baseUrl/api/device/register'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': devId, 'student_id': students[0]['id']}),
+    );
+
+    // 1. Check-in at 06:50 on a Monday (2026-12-21)
+    service.nowOverride = DateTime(2026, 12, 21, 6, 50, 0);
+    final qrIn = await service.ensureQrToken();
+    final resIn = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/absen'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': devId, 'qr': qrIn, 'lat': -7.2575, 'lng': 112.7521}),
+    )).body);
+    expect(resIn['ok'], isTrue);
+    expect(resIn['status'], 'Hadir');
+
+    // 2. Check-out at 15:10 on same day -> records Pulang & rotates QR
+    service.nowOverride = DateTime(2026, 12, 21, 15, 10, 0);
+    final qrOut = await service.ensureQrToken();
+    final resOut = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/absen'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': devId, 'qr': qrOut, 'lat': -7.2575, 'lng': 112.7521}),
+    )).body);
+    expect(resOut['ok'], isTrue);
+    expect(resOut['status'], 'Pulang');
+
+    final rekap = jsonDecode((await http.get(
+      Uri.parse('$baseUrl/api/rekap?date=2026-12-21'),
+      headers: {'Authorization': 'Bearer $adminToken'},
+    )).body);
+    final firstRow = (rekap['rows'] as List).first;
+    expect(firstRow['jam_pulang'], '15:10');
+
+    // 3. Holiday blocks attendance & skips Proses Alpa
+    await http.post(
+      Uri.parse('$baseUrl/api/admin/holidays'),
+      headers: {'Authorization': 'Bearer $adminToken', 'Content-Type': 'application/json'},
+      body: jsonEncode({'date': '2026-12-25', 'name': 'Hari Natal'}),
+    );
+    service.nowOverride = DateTime(2026, 12, 25, 6, 50, 0);
+    final qrHol = await service.ensureQrToken();
+    final resHol = await http.post(
+      Uri.parse('$baseUrl/api/absen'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': devId, 'qr': qrHol, 'lat': -7.2575, 'lng': 112.7521}),
+    );
+    expect(resHol.statusCode, 422);
+    final alpaHol = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/admin/alpa'),
+      headers: {'Authorization': 'Bearer $adminToken', 'Content-Type': 'application/json'},
+      body: jsonEncode({'date': '2026-12-25'}),
+    )).body);
+    expect(alpaHol['alpa'], 0);
+
+    // 4. Teacher attendance check-in & check-out
+    service.nowOverride = DateTime(2026, 12, 21, 6, 55, 0);
+    final gIn = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/guru/absen'),
+      headers: {'Authorization': 'Bearer $adminToken'},
+    )).body);
+    expect(gIn['ok'], isTrue);
+    expect(gIn['status'], 'Hadir');
+
+    service.nowOverride = DateTime(2026, 12, 21, 15, 30, 0);
+    final gOut = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/guru/absen'),
+      headers: {'Authorization': 'Bearer $adminToken'},
+    )).body);
+    expect(gOut['ok'], isTrue);
+    expect(gOut['status'], 'Pulang');
+  });
 }

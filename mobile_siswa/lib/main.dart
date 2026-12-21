@@ -652,11 +652,16 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
               children: [
                 const Text('Riwayat Absensi', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
-                ..._myHistory.map((h) => ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text('${h['date']} ${h['time']}'),
-                      trailing: Text(h['status'].toString()),
-                    )),
+                ..._myHistory.map((h) {
+                  final co = h['checkout_time']?.toString() ?? '';
+                  final sub = co.isNotEmpty ? 'Masuk: ${h['time']} · Pulang: $co' : 'Masuk: ${h['time']}';
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('${h['date']}'),
+                    subtitle: Text(sub),
+                    trailing: Text(h['status'].toString()),
+                  );
+                }),
                 const SizedBox(height: 10),
                 OutlinedButton(onPressed: () => setState(() => _sec = _Sec.home), child: const Text('Kembali')),
               ],

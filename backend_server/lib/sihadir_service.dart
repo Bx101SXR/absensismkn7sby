@@ -41,6 +41,8 @@ class SihadirService {
     'school_lng': '112.7521',
     'radius_m': '150',
     'cutoff': '07:00',
+    'checkout_time': '15:00',
+    'workdays': '1,2,3,4,5,6',
     'school_name': 'SMKN 7 Surabaya',
     'wa_provider': '',
     'wa_gateway_url': '',
@@ -514,21 +516,60 @@ class SihadirService {
       );
     }
 
-    // 3. Cek duplikat hari ini
+    // 3. Cek hari libur / hari non-kerja & duplikat / absen pulang
     final n = now();
     final today = _fmtDate(n);
+    final holidayReason = await checkHolidayOrNonWorkday(today);
+    if (holidayReason != null) {
+      await _logReject(s, deviceId, 'Hari libur/non-kerja: $holidayReason', lat: geo.lat, lng: geo.lng);
+      return ApiResult.fail('Tidak dapat absen: $holidayReason.', {'result': 'Ditolak'});
+    }
+
     final prev = await store.one(
       'attendance',
       where: "student_id = ? AND date = ? AND status IN ('Hadir','Terlambat')",
       params: [s['id'], today],
     );
     if (prev != null) {
+      final coStr = await getSetting('checkout_time');
+      final coParts = (coStr.isEmpty ? '15:00' : coStr).split(':');
+      final coHh = int.tryParse(coParts[0]) ?? 15;
+      final coMm = int.tryParse(coParts.length > 1 ? coParts[1] : '0') ?? 0;
+      final existingCheckout = prev['checkout_time']?.toString() ?? '';
+      final isCheckoutOpen = n.hour > coHh || (n.hour == coHh && n.minute >= coMm);
+
+      if (existingCheckout.isEmpty && isCheckoutOpen) {
+        final timeStr = _fmtTime(n);
+        await store.update('attendance', prev['id'].toString(), {'checkout_time': timeStr});
+        final msg =
+            "[SIHADIR] ${s['name']} (${s['kelas']}) telah PULANG dari sekolah pukul ${timeStr.substring(0, 5)} WIB.";
+        await _notifyStudent(s, 'Pulang', msg);
+        await regenerateQrToken();
+        return ApiResult.success({
+          'result': 'Pulang',
+          'status': 'Pulang',
+          'time': timeStr,
+          'distance': dist.round(),
+          'qr_rotated': true,
+        }, 'Absen pulang berhasil dicatat pukul ${timeStr.substring(0, 5)}');
+      }
+
+      if (existingCheckout.isNotEmpty) {
+        return ApiResult.success({
+          'duplicate': true,
+          'result': 'Sudah tercatat',
+          'status': prev['status'],
+          'time': prev['time'],
+          'checkout_time': existingCheckout,
+        }, 'Absensi masuk & pulang hari ini sudah lengkap.');
+      }
+
       return ApiResult.success({
         'duplicate': true,
         'result': 'Sudah tercatat',
         'status': prev['status'],
         'time': prev['time'],
-      }, 'Absensi hari ini sudah tercatat (${prev['status']} ${prev['time']}).');
+      }, 'Absensi masuk hari ini sudah tercatat (${prev['status']} ${prev['time']}). Absen pulang dibuka pukul $coStr.');
     }
 
     // 4. Hitung status Hadir / Terlambat
@@ -753,21 +794,28 @@ class SihadirService {
 
     final rows = <Map<String, dynamic>>[];
     final summ = <String, int>{};
+    final holidayReason = await checkHolidayOrNonWorkday(date);
 
     for (final s in studs) {
       final a = attMap[s['id']];
       final l = leaveMap[s['id']];
       String st;
       String jam;
+      String jamPulang = '-';
       if (a != null && (a['status'] == 'Hadir' || a['status'] == 'Terlambat')) {
         st = a['status'].toString();
         final t = a['time']?.toString() ?? '-';
         jam = t.length >= 5 ? t.substring(0, 5) : t;
+        final co = a['checkout_time']?.toString() ?? '';
+        jamPulang = co.length >= 5 ? co.substring(0, 5) : (co.isEmpty ? '-' : co);
       } else if (l != null) {
         st = l['type'].toString();
         jam = '-';
       } else if (a != null) {
         st = a['status'].toString();
+        jam = '-';
+      } else if (holidayReason != null) {
+        st = 'Libur';
         jam = '-';
       } else {
         st = 'Belum Absen';
@@ -781,6 +829,7 @@ class SihadirService {
         'jurusan': s['jurusan'],
         'status': st,
         'jam': jam,
+        'jam_pulang': jamPulang,
       });
     }
 
@@ -792,6 +841,9 @@ class SihadirService {
     final role = user['role'];
     if (role != 'admin' && role != 'bk') {
       throw StateError('Akses ditolak');
+    }
+    if (await checkHolidayOrNonWorkday(date) != null) {
+      return 0;
     }
     final atts = await store.query('attendance', where: 'date = ?', params: [date]);
     final attIds = atts.map((a) => a['student_id']).toSet();
@@ -1053,12 +1105,134 @@ class SihadirService {
 
   // ---------------- Pengaturan & Log ----------------
 
+  /// Cek apakah tanggal adalah hari libur atau bukan hari kerja.
+  Future<String?> checkHolidayOrNonWorkday(String dateStr) async {
+    final h = await store.one('holidays', where: "date = ? AND active != '0'", params: [dateStr]);
+    if (h != null) return 'Hari Libur: ${h['name']}';
+    final parsed = DateTime.tryParse(dateStr);
+    if (parsed != null) {
+      final workdaysStr = await getSetting('workdays');
+      final allowed = workdaysStr
+          .split(',')
+          .map((e) => int.tryParse(e.trim()))
+          .whereType<int>()
+          .toSet();
+      if (allowed.isNotEmpty && !allowed.contains(parsed.weekday)) {
+        return 'Di luar hari kerja sekolah';
+      }
+    }
+    return null;
+  }
+
+  Future<List<Map<String, dynamic>>> listHolidays() async {
+    return store.query('holidays', where: "active != '0'", orderBy: 'date DESC');
+  }
+
+  Future<ApiResult> addHoliday(String date, String name, {Map<String, dynamic>? actor}) async {
+    if (actor != null && !_isAdmin(actor)) {
+      return ApiResult.fail('Akses ditolak: hanya Admin');
+    }
+    if (date.trim().isEmpty || name.trim().isEmpty) {
+      return ApiResult.fail('Tanggal dan nama hari libur wajib diisi');
+    }
+    final id = await store.put('holidays', {
+      'date': date.trim(),
+      'name': name.trim(),
+      'active': '1',
+    });
+    return ApiResult.success({'id': id}, 'Hari libur ditambahkan');
+  }
+
+  Future<ApiResult> deleteHoliday(String id, {Map<String, dynamic>? actor}) async {
+    if (actor != null && !_isAdmin(actor)) {
+      return ApiResult.fail('Akses ditolak: hanya Admin');
+    }
+    await store.update('holidays', id, {'deleted': 1, 'active': '0'});
+    return ApiResult.success();
+  }
+
+  // ---------------- Absensi Guru ----------------
+
+  Future<ApiResult> submitTeacherAbsen(Map<String, dynamic> user) async {
+    final role = user['role']?.toString();
+    if (role != 'guru' && role != 'bk' && role != 'admin') {
+      return ApiResult.fail('Akses ditolak');
+    }
+    final n = now();
+    final today = _fmtDate(n);
+    final holidayReason = await checkHolidayOrNonWorkday(today);
+    if (holidayReason != null) {
+      return ApiResult.fail('Tidak dapat absen: $holidayReason.');
+    }
+
+    final prev = await store.one(
+      'teacher_attendance',
+      where: 'user_id = ? AND date = ?',
+      params: [user['id'], today],
+    );
+    final timeStr = _fmtTime(n);
+
+    if (prev != null) {
+      final existingCo = prev['checkout_time']?.toString() ?? '';
+      if (existingCo.isNotEmpty) {
+        return ApiResult.success({
+          'duplicate': true,
+          'status': prev['status'],
+          'time': prev['time'],
+          'checkout_time': existingCo,
+        }, 'Absen masuk & pulang guru hari ini sudah lengkap.');
+      }
+      await store.update('teacher_attendance', prev['id'].toString(), {'checkout_time': timeStr});
+      return ApiResult.success({
+        'status': 'Pulang',
+        'time': timeStr,
+      }, 'Absen pulang guru tercatat pukul ${timeStr.substring(0, 5)}');
+    }
+
+    final cutoffParts = (await getSetting('cutoff')).split(':');
+    final hh = int.parse(cutoffParts[0]);
+    final mm = int.parse(cutoffParts[1]);
+    final isOnTime = n.hour < hh || (n.hour == hh && (n.minute < mm || (n.minute == mm && n.second == 0)));
+    final status = isOnTime ? 'Hadir' : 'Terlambat';
+
+    await store.put('teacher_attendance', {
+      'user_id': user['id'],
+      'date': today,
+      'time': timeStr,
+      'status': status,
+    });
+    return ApiResult.success({'status': status, 'time': timeStr}, 'Absen masuk guru tercatat: $status');
+  }
+
+  Future<List<Map<String, dynamic>>> listTeacherAttendance({String? date}) async {
+    final users = await store.query('users', where: "role IN ('guru','bk','admin') AND active != '0'");
+    final userMap = {for (final u in users) u['id']: u};
+    final rows = date != null && date.isNotEmpty
+        ? await store.query('teacher_attendance', where: 'date = ?', params: [date], orderBy: 'time DESC')
+        : await store.query('teacher_attendance', orderBy: 'date DESC, time DESC');
+    return rows.map((r) {
+      final u = userMap[r['user_id']];
+      return {
+        'id': r['id'],
+        'name': u?['name'] ?? '-',
+        'role': u?['role'] ?? '-',
+        'jurusan': u?['jurusan'] ?? '-',
+        'date': r['date'],
+        'time': r['time'],
+        'checkout_time': r['checkout_time'] ?? '-',
+        'status': r['status'],
+      };
+    }).toList();
+  }
+
   Future<ApiResult> updateSchoolSettings({
     required String schoolName,
     required String latStr,
     required String lngStr,
     required String radiusStr,
     required String cutoff,
+    String? checkoutTime,
+    String? workdays,
     String? waProvider,
     String? waGatewayUrl,
     String? waGatewayToken,
@@ -1095,6 +1269,12 @@ class SihadirService {
     await setSetting('school_lng', lngStr);
     await setSetting('radius_m', radiusStr);
     await setSetting('cutoff', '${hh.toString().padLeft(2, '0')}:${mm.toString().padLeft(2, '0')}');
+    if (checkoutTime != null && checkoutTime.contains(':')) {
+      await setSetting('checkout_time', checkoutTime.trim());
+    }
+    if (workdays != null && workdays.trim().isNotEmpty) {
+      await setSetting('workdays', workdays.trim());
+    }
     if (schoolName.trim().isNotEmpty) {
       await setSetting('school_name', schoolName.trim());
     }
