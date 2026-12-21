@@ -136,6 +136,7 @@ class _DashboardShellState extends State<DashboardShell> {
       if (role == 'guru' || role == 'bk' || role == 'admin') ...[
         ('rekap', Icons.dashboard_rounded, 'Dashboard & Rekap'),
         ('izin', Icons.event_note_rounded, 'Izin & Sakit'),
+        ('guru_absen', Icons.badge_rounded, 'Absensi Guru'),
       ],
       if (role == 'admin') ...[
         ('master', Icons.people_alt_rounded, 'Data Master'),
@@ -304,6 +305,7 @@ class _DashboardShellState extends State<DashboardShell> {
                   child: switch (_route) {
                     'rekap' => _RekapPage(api: _api, role: role),
                     'izin' => _IzinPage(api: _api),
+                    'guru_absen' => _GuruAbsenPage(api: _api),
                     'master' => _MasterPage(api: _api),
                     'pengaturan' => _PengaturanPage(api: _api),
                     'log' => _LogPage(api: _api),
@@ -779,7 +781,8 @@ class _RekapPageState extends State<_RekapPage> {
                         DataColumn(label: Text('Kelas', style: TextStyle(fontWeight: FontWeight.bold))),
                         DataColumn(label: Text('Jurusan', style: TextStyle(fontWeight: FontWeight.bold))),
                         DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
-                        DataColumn(label: Text('Jam', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Masuk', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Pulang', style: TextStyle(fontWeight: FontWeight.bold))),
                       ],
                       rows: _rows
                           .map((r) => DataRow(cells: [
@@ -789,6 +792,7 @@ class _RekapPageState extends State<_RekapPage> {
                                 DataCell(Text(r['jurusan'].toString())),
                                 DataCell(_StatusPill(r['status'].toString())),
                                 DataCell(Text(r['jam'].toString())),
+                                DataCell(Text((r['jam_pulang'] ?? '-').toString())),
                               ]))
                           .toList(),
                     ),
@@ -1229,6 +1233,107 @@ class _MasterPageState extends State<_MasterPage> with SingleTickerProviderState
 }
 
 // ============================================================================
+// 7. ABSENSI GURU PAGE
+// ============================================================================
+class _GuruAbsenPage extends StatefulWidget {
+  final DashboardApi api;
+  const _GuruAbsenPage({required this.api});
+
+  @override
+  State<_GuruAbsenPage> createState() => _GuruAbsenPageState();
+}
+
+class _GuruAbsenPageState extends State<_GuruAbsenPage> {
+  List<Map<String, dynamic>> _rows = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final r = await widget.api.getJson('/api/guru/absen');
+    if (!mounted) return;
+    setState(() {
+      _rows = List<Map<String, dynamic>>.from(r['rows'] as List? ?? []);
+      _loading = false;
+    });
+  }
+
+  Future<void> _checkInOrOut() async {
+    final r = await widget.api.postJson('/api/guru/absen', {});
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(r['message']?.toString() ?? ''),
+        backgroundColor: r['ok'] == true ? _C.ok : _C.err,
+      ),
+    );
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Absensi & Rekap Kehadiran Guru', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  FilledButton.icon(
+                    icon: const Icon(Icons.fingerprint, size: 18),
+                    label: const Text('Catat Absen Masuk / Pulang'),
+                    onPressed: _checkInOrOut,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              if (_loading)
+                const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+              else if (_rows.isEmpty)
+                const Text('Belum ada data absensi guru.', style: TextStyle(color: _C.muted))
+              else
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    columns: const [
+                      DataColumn(label: Text('Nama')),
+                      DataColumn(label: Text('Peran')),
+                      DataColumn(label: Text('Tanggal')),
+                      DataColumn(label: Text('Masuk')),
+                      DataColumn(label: Text('Pulang')),
+                      DataColumn(label: Text('Status')),
+                    ],
+                    rows: _rows
+                        .map((r) => DataRow(cells: [
+                              DataCell(Text(r['name'].toString())),
+                              DataCell(Text(r['role'].toString().toUpperCase())),
+                              DataCell(Text(r['date'].toString())),
+                              DataCell(Text(r['time'].toString())),
+                              DataCell(Text((r['checkout_time'] ?? '-').toString())),
+                              DataCell(_StatusPill(r['status'].toString())),
+                            ]))
+                        .toList(),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
 // 5. PENGATURAN, QR, WA, SUPABASE & FAILOVER PAGE
 // ============================================================================
 class _PengaturanPage extends StatefulWidget {
@@ -1249,9 +1354,12 @@ class _PengaturanPageState extends State<_PengaturanPage> {
   final _lngCtrl = TextEditingController();
   final _radCtrl = TextEditingController();
   final _cutoffCtrl = TextEditingController();
+  final _checkoutCtrl = TextEditingController();
+  final _workdaysCtrl = TextEditingController();
   final _waUrlCtrl = TextEditingController();
   final _sbUrlCtrl = TextEditingController();
   final _sbKeyCtrl = TextEditingController();
+  List<Map<String, dynamic>> _holidays = [];
 
   @override
   void initState() {
@@ -1268,6 +1376,8 @@ class _PengaturanPageState extends State<_PengaturanPage> {
     _lngCtrl.dispose();
     _radCtrl.dispose();
     _cutoffCtrl.dispose();
+    _checkoutCtrl.dispose();
+    _workdaysCtrl.dispose();
     _waUrlCtrl.dispose();
     _sbUrlCtrl.dispose();
     _sbKeyCtrl.dispose();
@@ -1287,6 +1397,7 @@ class _PengaturanPageState extends State<_PengaturanPage> {
   Future<void> _load() async {
     final p = await widget.api.getJson('/api/admin/pengaturan');
     final db = await widget.api.getJson('/api/admin/db');
+    final hol = await widget.api.getJson('/api/admin/holidays');
     if (!mounted) return;
     setState(() {
       _schoolCtrl.text = p['school_name']?.toString() ?? '';
@@ -1294,13 +1405,55 @@ class _PengaturanPageState extends State<_PengaturanPage> {
       _lngCtrl.text = p['school_lng']?.toString() ?? '';
       _radCtrl.text = p['radius_m']?.toString() ?? '';
       _cutoffCtrl.text = p['cutoff']?.toString() ?? '';
+      _checkoutCtrl.text = p['checkout_time']?.toString() ?? '15:00';
+      _workdaysCtrl.text = p['workdays']?.toString() ?? '1,2,3,4,5,6';
       _waUrlCtrl.text = p['wa_gateway_url']?.toString() ?? '';
       _sbUrlCtrl.text = p['supabase_url']?.toString() ?? '';
       _sbKeyCtrl.text = p['supabase_key']?.toString() ?? '';
       _qrToken = p['qr_token']?.toString() ?? '';
       _activeNode = db['active']?.toString() ?? '';
       _nodes = List<Map<String, dynamic>>.from(db['nodes'] as List? ?? []);
+      _holidays = List<Map<String, dynamic>>.from(hol['holidays'] as List? ?? []);
     });
+  }
+
+  Future<void> _addHolidayDialog() async {
+    final dCtrl = TextEditingController();
+    final nCtrl = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Tambah Hari Libur'),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: dCtrl,
+                decoration: const InputDecoration(labelText: 'Tanggal (YYYY-MM-DD)', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: nCtrl,
+                decoration: const InputDecoration(labelText: 'Keterangan Libur', border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            onPressed: () async {
+              await widget.api.postJson('/api/admin/holidays', {'date': dCtrl.text, 'name': nCtrl.text});
+              if (ctx.mounted) Navigator.pop(ctx);
+              _load();
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -1333,7 +1486,17 @@ class _PengaturanPageState extends State<_PengaturanPage> {
                       Expanded(child: TextField(controller: _radCtrl, decoration: const InputDecoration(labelText: 'Radius (m)', border: OutlineInputBorder()))),
                       const SizedBox(width: 8),
                       Expanded(child: TextField(controller: _cutoffCtrl, decoration: const InputDecoration(labelText: 'Jam Masuk', border: OutlineInputBorder()))),
+                      const SizedBox(width: 8),
+                      Expanded(child: TextField(controller: _checkoutCtrl, decoration: const InputDecoration(labelText: 'Jam Pulang', border: OutlineInputBorder()))),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _workdaysCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Hari Kerja (1=Sen..7=Min, mis. 1,2,3,4,5,6)',
+                      border: OutlineInputBorder(),
+                    ),
                   ),
                   const SizedBox(height: 10),
                   TextField(controller: _waUrlCtrl, decoration: const InputDecoration(labelText: 'WhatsApp Gateway URL', border: OutlineInputBorder())),
@@ -1350,6 +1513,8 @@ class _PengaturanPageState extends State<_PengaturanPage> {
                         'school_lng': _lngCtrl.text,
                         'radius_m': _radCtrl.text,
                         'cutoff': _cutoffCtrl.text,
+                        'checkout_time': _checkoutCtrl.text,
+                        'workdays': _workdaysCtrl.text,
                         'wa_gateway_url': _waUrlCtrl.text,
                         'supabase_url': _sbUrlCtrl.text,
                         'supabase_key': _sbKeyCtrl.text,
@@ -1421,6 +1586,44 @@ class _PengaturanPageState extends State<_PengaturanPage> {
                           );
                         }).toList(),
                       ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Manajemen Hari Libur', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                          FilledButton.icon(
+                            icon: const Icon(Icons.add, size: 16),
+                            label: const Text('Tambah'),
+                            onPressed: _addHolidayDialog,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      if (_holidays.isEmpty)
+                        const Text('Belum ada hari libur terdaftar.', style: TextStyle(color: _C.muted))
+                      else
+                        ..._holidays.map((h) => ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('${h['date']} · ${h['name']}'),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.delete, color: _C.err, size: 18),
+                                onPressed: () async {
+                                  await widget.api.deleteJson('/api/admin/holidays/${h['id']}');
+                                  _load();
+                                },
+                              ),
+                            )),
                     ],
                   ),
                 ),

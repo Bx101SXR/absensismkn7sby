@@ -332,6 +332,8 @@ class SihadirHttpHandler {
           'school_lng': await service.getSetting('school_lng'),
           'radius_m': await service.getSetting('radius_m'),
           'cutoff': await service.getSetting('cutoff'),
+          'checkout_time': await service.getSetting('checkout_time'),
+          'workdays': await service.getSetting('workdays'),
           'wa_provider': await service.getSetting('wa_provider'),
           'wa_gateway_url': await service.getSetting('wa_gateway_url'),
           'wa_gateway_token': await service.getSetting('wa_gateway_token'),
@@ -350,6 +352,8 @@ class SihadirHttpHandler {
           lngStr: d['school_lng']?.toString() ?? '',
           radiusStr: d['radius_m']?.toString() ?? '',
           cutoff: d['cutoff']?.toString() ?? '',
+          checkoutTime: d['checkout_time']?.toString(),
+          workdays: d['workdays']?.toString(),
           waProvider: d['wa_provider']?.toString(),
           waGatewayUrl: d['wa_gateway_url']?.toString(),
           waGatewayToken: d['wa_gateway_token']?.toString(),
@@ -418,6 +422,43 @@ class SihadirHttpHandler {
         if (u == null) return;
         final r = await service.pullFromSupabase(actor: u);
         return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message, ...r.data});
+      }
+
+      // ---------- Holidays & Teacher Attendance ----------
+      if (method == 'GET' && path == '/api/admin/holidays') {
+        final u = await _requireAuth(req, res, ['admin', 'guru', 'bk']);
+        if (u == null) return;
+        return _json(res, 200, {'ok': true, 'holidays': await service.listHolidays()});
+      }
+      if (method == 'POST' && path == '/api/admin/holidays') {
+        final u = await _requireAuth(req, res, ['admin']);
+        if (u == null) return;
+        final d = await _readJson(req);
+        final r = await service.addHoliday(
+          d['date']?.toString() ?? '',
+          d['name']?.toString() ?? '',
+          actor: u,
+        );
+        return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message, ...r.data});
+      }
+      if (method == 'DELETE' && path.startsWith('/api/admin/holidays/')) {
+        final u = await _requireAuth(req, res, ['admin']);
+        if (u == null) return;
+        final id = path.substring('/api/admin/holidays/'.length);
+        final r = await service.deleteHoliday(id, actor: u);
+        return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message});
+      }
+      if (method == 'POST' && path == '/api/guru/absen') {
+        final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
+        if (u == null) return;
+        final r = await service.submitTeacherAbsen(u);
+        return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message, ...r.data});
+      }
+      if (method == 'GET' && path == '/api/guru/absen') {
+        final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
+        if (u == null) return;
+        final date = req.uri.queryParameters['date'];
+        return _json(res, 200, {'ok': true, 'rows': await service.listTeacherAttendance(date: date)});
       }
 
       // ---------- Master CRUD ----------
