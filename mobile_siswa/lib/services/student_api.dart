@@ -95,6 +95,9 @@ class StudentApi {
     return List<Map<String, dynamic>>.from(r['riwayat'] as List? ?? []);
   }
 
+  Future<Map<String, dynamic>> getSummary(String deviceId) =>
+      _post('/api/device/summary', {'device_id': deviceId});
+
   Future<Map<String, dynamic>> submitIzin({
     required String deviceId,
     required String type,

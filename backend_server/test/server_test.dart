@@ -252,5 +252,35 @@ void main() {
       body: jsonEncode({'date': '2026-12-25'}),
     )).body);
     expect(alpaHol['alpa'], 0);
+
+    // 4. Monthly Rekap & Student Summary
+    final monthly = jsonDecode((await http.get(
+      Uri.parse('$baseUrl/api/rekap/bulanan?month=2026-12'),
+      headers: {'Authorization': 'Bearer $adminToken'},
+    )).body);
+    expect(monthly['ok'], isTrue);
+    expect((monthly['rows'] as List).first['hadir'], 1);
+
+    final summ = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/device/summary'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': devId}),
+    )).body);
+    expect(summ['ok'], isTrue);
+    expect(summ['month']['hadir'], 1);
+
+    // 5. Backup & Restore JSON
+    final backup = jsonDecode((await http.get(
+      Uri.parse('$baseUrl/api/admin/backup'),
+      headers: {'Authorization': 'Bearer $adminToken'},
+    )).body);
+    expect(backup['ok'], isTrue);
+    final restore = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/admin/restore'),
+      headers: {'Authorization': 'Bearer $adminToken', 'Content-Type': 'application/json'},
+      body: jsonEncode(backup),
+    )).body);
+    expect(restore['ok'], isTrue);
+    expect((restore['restored'] as int), greaterThan(0));
   });
 }

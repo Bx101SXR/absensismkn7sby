@@ -585,11 +585,14 @@ class _RekapPage extends StatefulWidget {
 
 class _RekapPageState extends State<_RekapPage> {
   final _dateCtrl = TextEditingController();
+  final _monthCtrl = TextEditingController();
+  bool _monthlyMode = false;
   String? _selKelas;
   String? _selJurusan;
   bool _onlyLate = false;
   bool _loading = true;
   List<Map<String, dynamic>> _rows = [];
+  List<Map<String, dynamic>> _monthlyRows = [];
   Map<String, dynamic> _summary = {};
   List<String> _kelasOpts = [];
   List<String> _jurOpts = [];
@@ -600,11 +603,26 @@ class _RekapPageState extends State<_RekapPage> {
     final n = DateTime.now();
     _dateCtrl.text =
         '${n.year.toString().padLeft(4, '0')}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
+    _monthCtrl.text = '${n.year.toString().padLeft(4, '0')}-${n.month.toString().padLeft(2, '0')}';
     _load();
   }
 
   Future<void> _load() async {
     setState(() => _loading = true);
+    if (_monthlyMode) {
+      final qp = {
+        'month': _monthCtrl.text.trim(),
+        if (_selKelas != null) 'kelas': _selKelas!,
+        if (_selJurusan != null) 'jurusan': _selJurusan!,
+      };
+      final r = await widget.api.getJson('/api/rekap/bulanan?${Uri(queryParameters: qp).query}');
+      if (!mounted) return;
+      setState(() {
+        _monthlyRows = List<Map<String, dynamic>>.from(r['rows'] as List? ?? []);
+        _loading = false;
+      });
+      return;
+    }
     final qp = {
       'date': _dateCtrl.text.trim(),
       if (_selKelas != null) 'kelas': _selKelas!,
@@ -680,11 +698,26 @@ class _RekapPageState extends State<_RekapPage> {
                 runSpacing: 12,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('Harian')),
+                      ButtonSegment(value: true, label: Text('Bulanan')),
+                    ],
+                    selected: {_monthlyMode},
+                    onSelectionChanged: (v) {
+                      setState(() => _monthlyMode = v.first);
+                      _load();
+                    },
+                  ),
                   SizedBox(
-                    width: 160,
+                    width: 150,
                     child: TextField(
-                      controller: _dateCtrl,
-                      decoration: const InputDecoration(labelText: 'Tanggal', border: OutlineInputBorder(), isDense: true),
+                      controller: _monthlyMode ? _monthCtrl : _dateCtrl,
+                      decoration: InputDecoration(
+                        labelText: _monthlyMode ? 'Bulan (YYYY-MM)' : 'Tanggal',
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
                     ),
                   ),
                   if (widget.role != 'guru')
@@ -771,7 +804,33 @@ class _RekapPageState extends State<_RekapPage> {
                 ? const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
                 : SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    child: DataTable(
+                    child: _monthlyMode
+                        ? DataTable(
+                            headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
+                            columns: const [
+                              DataColumn(label: Text('NIS', style: TextStyle(fontWeight: FontWeight.bold))),
+                              DataColumn(label: Text('Nama Siswa', style: TextStyle(fontWeight: FontWeight.bold))),
+                              DataColumn(label: Text('Kelas', style: TextStyle(fontWeight: FontWeight.bold))),
+                              DataColumn(label: Text('Hadir', style: TextStyle(fontWeight: FontWeight.bold))),
+                              DataColumn(label: Text('Terlambat', style: TextStyle(fontWeight: FontWeight.bold))),
+                              DataColumn(label: Text('Izin', style: TextStyle(fontWeight: FontWeight.bold))),
+                              DataColumn(label: Text('Sakit', style: TextStyle(fontWeight: FontWeight.bold))),
+                              DataColumn(label: Text('Alpa', style: TextStyle(fontWeight: FontWeight.bold))),
+                            ],
+                            rows: _monthlyRows
+                                .map((r) => DataRow(cells: [
+                                      DataCell(Text(r['nis'].toString())),
+                                      DataCell(Text(r['name'].toString())),
+                                      DataCell(Text(r['kelas'].toString())),
+                                      DataCell(Text(r['hadir'].toString())),
+                                      DataCell(Text(r['terlambat'].toString())),
+                                      DataCell(Text(r['izin'].toString())),
+                                      DataCell(Text(r['sakit'].toString())),
+                                      DataCell(Text(r['alpa'].toString())),
+                                    ]))
+                                .toList(),
+                          )
+                        : DataTable(
                       headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
                       columns: const [
                         DataColumn(label: Text('NIS', style: TextStyle(fontWeight: FontWeight.bold))),
@@ -1521,6 +1580,48 @@ class _PengaturanPageState extends State<_PengaturanPage> {
                                 },
                               ),
                             )),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.download, size: 16),
+                              label: const Text('Backup JSON'),
+                              onPressed: () async {
+                                final data = await widget.api.getJson('/api/admin/backup');
+                                final bytes = utf8.encode(const JsonEncoder.withIndent('  ').convert(data));
+                                await FilePicker.platform.saveFile(
+                                  dialogTitle: 'Simpan Backup SIHADIR',
+                                  fileName: 'sihadir-backup.json',
+                                  bytes: bytes,
+                                );
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.restore, size: 16),
+                              label: const Text('Restore JSON'),
+                              onPressed: () async {
+                                final pick = await FilePicker.platform.pickFiles(
+                                  type: FileType.custom,
+                                  allowedExtensions: ['json'],
+                                  withData: true,
+                                );
+                                if (pick == null || pick.files.first.bytes == null) return;
+                                final payload = jsonDecode(utf8.decode(pick.files.first.bytes!)) as Map<String, dynamic>;
+                                final res = await widget.api.postJson('/api/admin/restore', payload);
+                                if (!mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Restore selesai: ${res['restored']} baris dipulihkan')),
+                                );
+                                _load();
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),

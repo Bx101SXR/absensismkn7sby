@@ -48,6 +48,7 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
   String _cutoff = '07:00';
   String _radiusM = '150';
   Map<String, dynamic>? _student;
+  Map<String, dynamic>? _summary;
   String? _err;
 
   List<String> _kelasList = [];
@@ -107,8 +108,10 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
 
       final st = await _api.deviceStatus(_deviceId);
       if (st['registered'] == true) {
+        final summ = await _api.getSummary(_deviceId);
         setState(() {
           _student = Map<String, dynamic>.from(st['student'] as Map);
+          _summary = summ['ok'] == true ? summ : null;
           _sec = _Sec.home;
         });
       } else {
@@ -361,6 +364,32 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                 ),
               ),
             ),
+            if (_summary != null) ...[
+              const SizedBox(height: 10),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _summary!['today'] == null
+                            ? 'Hari Ini: Belum Absen'
+                            : 'Hari Ini: ${_summary!['today']['status']} (${_summary!['today']['time']}'
+                                '${(_summary!['today']['checkout_time']?.toString() ?? '').isNotEmpty ? ' · Pulang ${_summary!['today']['checkout_time']}' : ''})',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Bulan Ini: Hadir ${_summary!['month']['hadir']} · Terlambat ${_summary!['month']['terlambat']} · '
+                        'Izin/Sakit ${_summary!['month']['izin_sakit']} · Alpa ${_summary!['month']['alpa']}',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             // Main Scan CTA Card
             InkWell(
@@ -579,7 +608,17 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                 const SizedBox(height: 8),
                 Text(_lastResult?['message']?.toString() ?? '', textAlign: TextAlign.center),
                 const SizedBox(height: 20),
-                FilledButton(onPressed: () => setState(() => _sec = _Sec.home), child: const Text('Selesai')),
+                FilledButton(
+                  onPressed: () async {
+                    final summ = await _api.getSummary(_deviceId);
+                    if (!mounted) return;
+                    setState(() {
+                      _summary = summ['ok'] == true ? summ : _summary;
+                      _sec = _Sec.home;
+                    });
+                  },
+                  child: const Text('Selesai'),
+                ),
               ],
             ),
           ),
