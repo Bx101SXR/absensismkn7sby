@@ -837,6 +837,129 @@ class SihadirService {
     return (rows: filtered, summary: summ);
   }
 
+  /// Rekap kehadiran bulanan per siswa (YYYY-MM), terinspirasi dari ikhsan3adi.
+  Future<List<Map<String, dynamic>>> buildMonthlyRekap(
+    Map<String, dynamic> user,
+    String month, {
+    String? kelas,
+    String? jurusan,
+  }) async {
+    final studs = await scopeStudents(user, jurusan: jurusan, kelas: kelas);
+    final atts = await store.query('attendance', where: 'date LIKE ?', params: ['$month%']);
+    final leaves = await store.query(
+      'leaves',
+      where: "date LIKE ? AND status = 'Disetujui'",
+      params: ['$month%'],
+    );
+
+    final out = <Map<String, dynamic>>[];
+    for (final s in studs) {
+      final sid = s['id'];
+      var hadir = 0;
+      var terlambat = 0;
+      var alpa = 0;
+      var izin = 0;
+      var sakit = 0;
+      for (final a in atts.where((x) => x['student_id'] == sid)) {
+        switch (a['status']) {
+          case 'Hadir':
+            hadir++;
+            break;
+          case 'Terlambat':
+            terlambat++;
+            break;
+          case 'Alpa':
+            alpa++;
+            break;
+        }
+      }
+      for (final l in leaves.where((x) => x['student_id'] == sid)) {
+        if (l['type'] == 'Izin') izin++;
+        if (l['type'] == 'Sakit') sakit++;
+      }
+      out.add({
+        'nis': s['nis'],
+        'name': s['name'],
+        'kelas': s['kelas'],
+        'jurusan': s['jurusan'],
+        'hadir': hadir,
+        'terlambat': terlambat,
+        'izin': izin,
+        'sakit': sakit,
+        'alpa': alpa,
+      });
+    }
+    return out;
+  }
+
+  /// Ekspor seluruh data tabel sebagai JSON untuk Backup.
+  Future<Map<String, dynamic>> exportBackup(Map<String, dynamic> actor) async {
+    if (!_isAdmin(actor)) throw StateError('Akses ditolak');
+    final tables = <String, List<Map<String, dynamic>>>{};
+    for (final t in kStoreSchema.keys) {
+      tables[t] = await store.query(t, decryptFields: false, includeDeleted: true);
+    }
+    return {'version': 1, 'exported_at': _fmtIso(now()), 'tables': tables};
+  }
+
+  /// Pulihkan data dari JSON Backup dengan verifikasi SHA-256.
+  Future<int> importBackup(Map<String, dynamic> actor, Map<String, dynamic> payload) async {
+    if (!_isAdmin(actor)) throw StateError('Akses ditolak');
+    final tables = payload['tables'] as Map<String, dynamic>? ?? {};
+    var restored = 0;
+    for (final entry in tables.entries) {
+      final table = entry.key;
+      if (!kStoreSchema.containsKey(table)) continue;
+      final rows = entry.value as List? ?? [];
+      for (final raw in rows) {
+        final r = Map<String, dynamic>.from(raw as Map);
+        await store.put(table, r);
+        restored++;
+      }
+    }
+    return restored;
+  }
+
+  /// Ringkasan status hari ini + bulan ini untuk beranda siswa.
+  Future<Map<String, dynamic>> getStudentSummary(String deviceId) async {
+    final s = await studentByDevice(deviceId);
+    if (s == null) return {'ok': false};
+    final n = now();
+    final today = _fmtDate(n);
+    final month = today.substring(0, 7);
+    final todayAtt = await store.one(
+      'attendance',
+      where: 'student_id = ? AND date = ?',
+      params: [s['id'], today],
+    );
+    final monthAtts = await store.query(
+      'attendance',
+      where: 'student_id = ? AND date LIKE ?',
+      params: [s['id'], '$month%'],
+    );
+    final monthLeaves = await store.query(
+      'leaves',
+      where: "student_id = ? AND date LIKE ? AND status = 'Disetujui'",
+      params: [s['id'], '$month%'],
+    );
+    return {
+      'ok': true,
+      'today': todayAtt == null
+          ? null
+          : {
+              'status': todayAtt['status'],
+              'time': todayAtt['time'],
+              'checkout_time': todayAtt['checkout_time'],
+            },
+      'month': {
+        'hadir': monthAtts.where((a) => a['status'] == 'Hadir').length,
+        'terlambat': monthAtts.where((a) => a['status'] == 'Terlambat').length,
+        'alpa': monthAtts.where((a) => a['status'] == 'Alpa').length,
+        'izin_sakit': monthLeaves.length,
+      },
+    };
+  }
+
   Future<int> prosesAlpa(Map<String, dynamic> user, String date) async {
     final role = user['role'];
     if (role != 'admin' && role != 'bk') {

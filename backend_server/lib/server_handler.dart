@@ -187,6 +187,11 @@ class SihadirHttpHandler {
         final rows = await service.getMyHistory(d['device_id']?.toString() ?? '');
         return _json(res, 200, {'ok': true, 'riwayat': rows});
       }
+      if (method == 'POST' && path == '/api/device/summary') {
+        final d = await _readJson(req);
+        final summ = await service.getStudentSummary(d['device_id']?.toString() ?? '');
+        return _json(res, 200, summ);
+      }
 
       // ---------- Leaves (Izin / Sakit) ----------
       if (method == 'POST' && path == '/api/izin/ajukan') {
@@ -260,6 +265,21 @@ class SihadirHttpHandler {
           'role': u['role'],
           'my_jurusan': u['jurusan'],
         });
+      }
+      if (method == 'GET' && path == '/api/rekap/bulanan') {
+        final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
+        if (u == null) return;
+        final qp = req.uri.queryParameters;
+        final n = service.now();
+        final month = qp['month'] ??
+            '${n.year.toString().padLeft(4, '0')}-${n.month.toString().padLeft(2, '0')}';
+        final rows = await service.buildMonthlyRekap(
+          u,
+          month,
+          kelas: qp['kelas'],
+          jurusan: qp['jurusan'],
+        );
+        return _json(res, 200, {'ok': true, 'month': month, 'rows': rows});
       }
       if (method == 'GET' && (path == '/export/rekap.pdf' || path == '/export/rekap.xlsx')) {
         final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
@@ -422,6 +442,19 @@ class SihadirHttpHandler {
         if (u == null) return;
         final r = await service.pullFromSupabase(actor: u);
         return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message, ...r.data});
+      }
+      if (method == 'GET' && path == '/api/admin/backup') {
+        final u = await _requireAuth(req, res, ['admin']);
+        if (u == null) return;
+        final data = await service.exportBackup(u);
+        return _json(res, 200, {'ok': true, ...data});
+      }
+      if (method == 'POST' && path == '/api/admin/restore') {
+        final u = await _requireAuth(req, res, ['admin']);
+        if (u == null) return;
+        final d = await _readJson(req);
+        final count = await service.importBackup(u, d);
+        return _json(res, 200, {'ok': true, 'restored': count});
       }
 
       // ---------- Holidays & Teacher Attendance ----------
