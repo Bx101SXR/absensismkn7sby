@@ -36,8 +36,8 @@ class ApiResult {
 
 class SihadirService {
   static const Map<String, String> defaultSettings = {
-    'school_lat': '-7.2575',
-    'school_lng': '112.7521',
+    'school_lat': '-7.2514',
+    'school_lng': '112.7312',
     'radius_m': '150',
     'cutoff': '07:00',
     'checkout_time': '15:00',
