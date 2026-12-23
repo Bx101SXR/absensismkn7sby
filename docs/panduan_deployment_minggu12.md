@@ -32,28 +32,33 @@ Dokumen ini merupakan **Output Wajib Minggu 12** (*Aplikasi pada lingkungan depl
    - **WhatsApp Gateway**: pilih provider (`Generik`, `Baileys`, `OpenWA`, atau `Convia`), isi URL & Token gateway.
    - **Supabase**: isi `Supabase URL` dan `Supabase API Key` untuk sinkronisasi Push/Pull.
 
-### B. Deploy Cloud Gratis 24/7 (Render.com + Supabase + Cloudflare Pages + UptimeRobot)
+### B. Deploy Cloud Gratis 24/7 (Tanpa Kartu Kredit via ClawCloud Run + Supabase + Cloudflare Pages)
 1. **Siapkan Database di Supabase (Gratis)**:
-   - Buat project di `https://supabase.com` → salin **Project URL** (`SUPABASE_URL`) dan **Service Role / Anon Key** (`SUPABASE_KEY`).
-   - Pastikan tabel (`users`, `kelas`, `students`, `settings`, `attendance`, `holidays`, `leaves`, `rejections`, `notifs`, `resets`) dibuat di Supabase SQL Editor.
-2. **Deploy Backend ke Render.com (Gratis via `render.yaml` & `Dockerfile`)**:
-   - Buka `https://render.com` → **New → Blueprint** → hubungkan ke repo `Bx101SXR/absensismkn7sby`.
-   - Render otomatis membaca `render.yaml` dan `backend_server/Dockerfile`.
-   - Isi Environment Variables: `SUPABASE_URL`, `SUPABASE_KEY`, (dan opsional `WA_PROVIDER`, `WA_GATEWAY_URL`, `WA_GATEWAY_TOKEN`). `AES_KEY` & `JWT_KEY` otomatis dibuat tetap oleh Render agar enkripsi/token tidak berubah saat container restart.
-   - Saat server menyala, backend otomatis melakukan **Pull dari Supabase** dan setiap perubahan data otomatis di-mirror ke Supabase.
-3. **Jaga Server Tetap Aktif (UptimeRobot Gratis)**:
-   - Daftar gratis di `https://uptimerobot.com` → buat monitor HTTP ke `https://<nama-app>.onrender.com/health` setiap 5 menit agar server tidak tidur di jam sekolah.
-4. **Deploy Web Dashboard ke Cloudflare Pages (Gratis)**:
-   - Build static web dengan URL backend Render:
+   - Buat project di `https://supabase.com` → salin **Project URL** (`SUPABASE_URL`) dan **Service Role / Secret Key** (`SUPABASE_KEY`).
+   - Pastikan 10 tabel (`users`, `kelas`, `students`, `settings`, `attendance`, `holidays`, `rejections`, `leaves`, `notifs`, `resets`) dibuat di Supabase SQL Editor.
+2. **Build Image Docker Otomatis via GitHub Actions (GHCR)**:
+   - Workflow `.github/workflows/docker.yml` otomatis membangunkan `backend_server/Dockerfile` ke `ghcr.io/bx101sxr/absensismkn7sby:latest` setiap ada push ke `main`.
+   - Di halaman repo GitHub → tab **Packages** → pastikan visibilitas package diatur ke **Public**.
+3. **Deploy Backend ke ClawCloud Run (`https://console.run.claw.cloud`, Gratis \$5/bulan tanpa kartu kredit)**:
+   - Login dengan GitHub → buka **App Launchpad** → **Create App**.
+   - **Image Name**: `ghcr.io/bx101sxr/absensismkn7sby:latest`
+   - **Network / Port**: `10000` dengan **Public Access** aktif.
+   - **Environment Variables**: isi `PORT=10000`, `AES_KEY`, `JWT_KEY`, `SUPABASE_URL`, `SUPABASE_KEY`.
+   - *(Opsional)* Tambahkan volume persistent di `/app/data` agar SQLite lokal tetap utuh antar-restart; selain itu data selalu otomatis di-Pull dari Supabase saat boot.
+4. **Alternatif Render.com (jika memiliki kartu verifikasi)**:
+   - Buka `https://render.com` → **New → Web Service** (atau **Blueprint** via `render.yaml`) → hubungkan ke repo `Bx101SXR/absensismkn7sby` (Root Directory: `backend_server`, Runtime: `Docker`).
+   - Pasang **UptimeRobot** (`https://uptimerobot.com`) ke `https://<nama-app>.onrender.com/health` tiap 5 menit jika memakai Render Free Tier.
+5. **Deploy Web Dashboard ke Cloudflare Pages (Gratis)**:
+   - Build static web dengan URL backend publik:
      ```powershell
      cd web_dashboard
-     flutter build web --no-pub --release --dart-define=API_URL=https://<nama-app>.onrender.com
+     flutter build web --no-pub --release --dart-define=API_URL=https://<url-backend-anda>
      ```
-   - Unggah folder `web_dashboard/build/web` ke **Cloudflare Pages** (atau GitHub Pages).
-5. **Build APK Android Siswa**:
+   - Unggah folder `web_dashboard/build/web` ke **Cloudflare Pages**.
+6. **Build APK Android Siswa**:
    ```powershell
    cd mobile_siswa
-   flutter build apk --release --dart-define=API_URL=https://<nama-app>.onrender.com
+   flutter build apk --release --dart-define=API_URL=https://<url-backend-anda>
    ```
 
 ### C. Web Dashboard (`web_dashboard`) — Manual / Lokal
