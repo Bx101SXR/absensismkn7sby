@@ -82,10 +82,12 @@ class SihadirService {
       crypto: crypto,
     );
     final svc = SihadirService(store: store, crypto: crypto, demoMode: demoMode);
-    await svc.seed();
     if (autoSyncSupabase) {
-      await svc.initSupabaseSync();
+      try {
+        await svc.initSupabaseSync();
+      } catch (_) {}
     }
+    await svc.seed();
     return svc;
   }
 
