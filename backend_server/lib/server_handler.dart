@@ -179,6 +179,9 @@ class SihadirHttpHandler {
         final lng = double.tryParse(d['lng']?.toString() ?? '');
         final acc = double.tryParse(d['accuracy']?.toString() ?? '') ?? 10.0;
         final isMock = d['mock'] == true;
+        final rootDetected = d['root_detected'] == true;
+        final mockLocation = d['mock_location'] == true;
+        final locationInjected = d['location_injected'] == true;
         final geo = (lat != null && lng != null)
             ? GeoFix(lat: lat, lng: lng, accuracy: acc, isMock: isMock)
             : null;
@@ -186,6 +189,9 @@ class SihadirHttpHandler {
           deviceId: d['device_id']?.toString() ?? '',
           qr: d['qr']?.toString() ?? '',
           geo: geo,
+          rootDetected: rootDetected,
+          mockLocationFlag: mockLocation,
+          locationInjectedFlag: locationInjected,
         );
         return _json(res, r.ok ? 200 : 422, {'ok': r.ok, 'message': r.message, ...r.data});
       }
