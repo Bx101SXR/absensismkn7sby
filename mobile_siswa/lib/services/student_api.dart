@@ -73,8 +73,18 @@ class StudentApi {
   Future<Map<String, dynamic>> deviceStatus(String deviceId) =>
       _post('/api/device/status', {'device_id': deviceId});
 
-  Future<Map<String, dynamic>> registerDevice(String deviceId, String studentId) =>
-      _post('/api/device/register', {'device_id': deviceId, 'student_id': studentId});
+  Future<Map<String, dynamic>> registerDevice(
+    String deviceId,
+    String kelas,
+    String absenNo,
+    String nis,
+  ) =>
+      _post('/api/device/register', {
+        'device_id': deviceId,
+        'kelas': kelas,
+        'absen_no': absenNo,
+        'nis': nis,
+      });
 
   Future<Map<String, dynamic>> submitAbsen({
     required String deviceId,
