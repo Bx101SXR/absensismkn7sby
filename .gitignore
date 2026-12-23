@@ -32,3 +32,6 @@ flutter_app/macos/Flutter/GeneratedPluginRegistrant.swift
 openwa_gateway/node_modules/
 openwa_gateway/dist/
 openwa_gateway/data/
+
+# Laporan audit keamanan — simpan lokal, jangan publikasikan
+LAPORAN_AUDIT_KEAMANAN.md
