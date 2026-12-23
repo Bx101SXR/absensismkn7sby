@@ -135,6 +135,7 @@ class MultiNodeStore {
         await db.execute('CREATE INDEX IF NOT EXISTS ix_stu_dev ON students(device_id)');
       },
     );
+    await db.execute(node == 'lokal' ? 'PRAGMA synchronous = NORMAL' : 'PRAGMA synchronous = OFF');
     _dbs[node] = db;
     return db;
   }
@@ -281,14 +282,8 @@ class MultiNodeStore {
   Future<void> push(String srcNode, String table, List<Map<String, dynamic>> rows) async {
     final targets = kStoreNodes.where((n) => n != srcNode && isAlive(n));
     await Future.wait(targets.map((n) async {
-      final db = await _conn(n);
       for (final r in rows) {
         await _upsert(n, table, r);
-        final check = await db.query(table, where: 'id = ?', whereArgs: [r['id']]);
-        if (check.isEmpty || makeHash(table, check.first) != r['row_hash']) {
-          logEvent('HASH TIDAK COCOK di $n ($table); disinkron ulang');
-          await _upsert(n, table, r);
-        }
       }
     }));
   }
