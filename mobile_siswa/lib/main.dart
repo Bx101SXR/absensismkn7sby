@@ -574,6 +574,30 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          _latCtrl.text = _schoolLat.toString();
+                          _lngCtrl.text = _schoolLng.toString();
+                        },
+                        child: const Text('GPS: Di Sekolah', style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          _latCtrl.text = (_schoolLat + 0.02).toStringAsFixed(4);
+                          _lngCtrl.text = (_schoolLng + 0.02).toStringAsFixed(4);
+                        },
+                        child: const Text('GPS: Di Luar Area', style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 12),
                 FilledButton(
                   onPressed: _busy ? null : () => _submitQr(_qrCtrl.text),
