@@ -19,15 +19,35 @@ class CryptoUtils {
 
   CryptoUtils({required this.aesKey, required this.jwtKey});
 
-  /// Muat atau buat kunci 256-bit di folder `keys/` (terpisah dari folder database).
-  static Future<CryptoUtils> init(String baseDir) async {
+  /// Muat atau buat kunci 256-bit dari env (`AES_KEY`/`JWT_KEY`) atau folder `keys/`.
+  static Future<CryptoUtils> init(String baseDir, {Map<String, String>? env}) async {
+    final sourceEnv = env ?? Platform.environment;
+    final aesFromEnv = _parseKeyEnv(sourceEnv['AES_KEY'], 32);
+    final jwtFromEnv = _parseKeyEnv(sourceEnv['JWT_KEY'], 32);
+
     final keysDir = Directory(p.join(baseDir, 'keys'));
-    if (!await keysDir.exists()) {
-      await keysDir.create(recursive: true);
+    if (aesFromEnv == null || jwtFromEnv == null) {
+      if (!await keysDir.exists()) {
+        await keysDir.create(recursive: true);
+      }
     }
-    final aes = await _loadOrCreateKey(p.join(keysDir.path, 'aes_key.key'), 32);
-    final jwt = await _loadOrCreateKey(p.join(keysDir.path, 'jwt_key.key'), 32);
+    final aes = aesFromEnv ?? await _loadOrCreateKey(p.join(keysDir.path, 'aes_key.key'), 32);
+    final jwt = jwtFromEnv ?? await _loadOrCreateKey(p.join(keysDir.path, 'jwt_key.key'), 32);
     return CryptoUtils(aesKey: aes, jwtKey: jwt);
+  }
+
+  static Uint8List? _parseKeyEnv(String? raw, int length) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final s = raw.trim();
+    if (s.length == length * 2 && RegExp(r'^[0-9a-fA-F]+$').hasMatch(s)) {
+      final out = Uint8List(length);
+      for (var i = 0; i < length; i++) {
+        out[i] = int.parse(s.substring(i * 2, i * 2 + 2), radix: 16);
+      }
+      return out;
+    }
+    // Jika diisi passphrase biasa, turunkan ke 32 byte via SHA-256
+    return Uint8List.fromList(crypto_pkg.sha256.convert(utf8.encode(s)).bytes);
   }
 
   static CryptoUtils ephemeral() {

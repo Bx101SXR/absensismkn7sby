@@ -5,7 +5,9 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DashboardApi {
-  static const String defaultUrl = 'http://localhost:5000';
+  static const String _envApiUrl = String.fromEnvironment('API_URL');
+  static String get defaultUrl =>
+      _envApiUrl.isNotEmpty ? _envApiUrl.replaceAll(RegExp(r'/+$'), '') : 'http://localhost:5000';
   final http.Client client;
   String? token;
 

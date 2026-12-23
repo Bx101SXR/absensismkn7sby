@@ -1,0 +1,7 @@
+.dart_tool/
+sihadir_data/
+keys/
+*.db
+*.key
+*.dll
+.git/

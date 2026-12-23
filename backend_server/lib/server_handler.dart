@@ -85,6 +85,9 @@ class SihadirHttpHandler {
 
     try {
       // ---------- Health & Public Config ----------
+      if (method == 'GET' && (path == '/' || path == '/health')) {
+        return _json(res, 200, {'ok': true, 'service': 'SIHADIR Backend', 'active_node': service.store.activeNode});
+      }
       if (method == 'GET' && path == '/api/config') {
         return _json(res, 200, {
           'ok': true,
