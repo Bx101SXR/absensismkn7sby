@@ -372,10 +372,33 @@ class SihadirService {
 
   // ---------------- WhatsApp Notification (FR-05) ----------------
 
+  static String formatOpenWaChatId(String to) {
+    final trimmed = to.trim();
+    if (trimmed.contains('@')) return trimmed;
+    var digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('0')) {
+      digits = '62${digits.substring(1)}';
+    }
+    return digits.isEmpty ? trimmed : '$digits@c.us';
+  }
+
+  static String resolveWaUrl(String provider, String rawUrl) {
+    final u = rawUrl.trim();
+    if (u.isEmpty) return '';
+    final p = provider.trim().toLowerCase();
+    if (p == 'openwa' && !u.contains('/send-text') && !u.contains('/api/sessions/')) {
+      var base = u.replaceAll(RegExp(r'/+$'), '');
+      if (base.endsWith('/api')) base = base.substring(0, base.length - 4);
+      return '$base/api/sessions/default/messages/send-text';
+    }
+    return u;
+  }
+
   static Map<String, dynamic> buildWaPayload(String provider, String to, String message) {
     switch (provider.trim().toLowerCase()) {
-      case 'baileys':
       case 'openwa':
+        return {'chatId': formatOpenWaChatId(to), 'text': message};
+      case 'baileys':
         return {'phone': to, 'message': message};
       case 'convia':
         return {'to': to, 'body': message};
@@ -385,20 +408,29 @@ class SihadirService {
   }
 
   Future<String> _sendWa(String to, String message) async {
-    final url = await getSetting('wa_gateway_url');
-    if (url.trim().isEmpty) {
+    final rawUrl = await getSetting('wa_gateway_url');
+    if (rawUrl.trim().isEmpty) {
       return 'terkirim (simulasi)';
     }
-    final provider = await getSetting('wa_provider');
-    final token = await getSetting('wa_gateway_token');
+    final rawProvider = await getSetting('wa_provider');
+    final provider = rawProvider.trim().isNotEmpty
+        ? rawProvider.trim().toLowerCase()
+        : (rawUrl.contains('/messages/send-text') ? 'openwa' : '');
+    final url = resolveWaUrl(provider, rawUrl);
+    final token = (await getSetting('wa_gateway_token')).trim();
     final payload = buildWaPayload(provider, to, message);
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    if (token.isNotEmpty) {
+      if (provider == 'openwa') {
+        headers['X-API-Key'] = token;
+      } else {
+        headers['Authorization'] = token;
+      }
+    }
     final resp = await http
         .post(
-          Uri.parse(url.trim()),
-          headers: {
-            'Content-Type': 'application/json',
-            if (token.trim().isNotEmpty) 'Authorization': token.trim(),
-          },
+          Uri.parse(url),
+          headers: headers,
           body: jsonEncode(payload),
         )
         .timeout(const Duration(seconds: 5));
