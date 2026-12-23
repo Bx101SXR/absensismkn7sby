@@ -710,6 +710,35 @@ class SihadirService {
     }
   }
 
+  /// Kirim pemberitahuan keamanan ke orang tua (wali), guru walikelas, dan BK
+  /// saat perangkat dicurigai di-root atau absen dengan lokasi palsu dilakukan.
+  Future<void> _notifySecurity(Map<String, dynamic> student, String kind, String message) async {
+    await _notifyStudent(student, kind, message);
+    // Guru BK (semua user dengan role 'bk' yang aktif).
+    try {
+      final bks = await store.query('users', where: "role = ? AND active != '0'", params: ['bk']);
+      for (final bk in bks) {
+        final phone = bk['phone']?.toString();
+        if (phone == null || phone.isEmpty) continue;
+        String status;
+        try {
+          status = await _sendWa(phone, message);
+        } catch (e) {
+          status = 'gagal: $e';
+        }
+        await store.put('notifs', {
+          'student_id': student['id'],
+          'kind': kind,
+          'to_name': bk['name']?.toString() ?? 'BK',
+          'to_phone': phone,
+          'message': message,
+          'status': status,
+          'ts': _fmtIso(now()),
+        });
+      }
+    } catch (_) {}
+  }
+
   // ---------------- Student Device & Attendance (FR-03) ----------------
 
   Future<Map<String, dynamic>?> studentByDevice(String deviceId) async {
@@ -756,6 +785,8 @@ class SihadirService {
     String reason, {
     double? lat,
     double? lng,
+    bool rootDetected = false,
+    bool mockLocation = false,
   }) async {
     await store.put('rejections', {
       'student_id': student?['id'],
@@ -764,6 +795,8 @@ class SihadirService {
       'ts': _fmtIso(now()),
       'lat': lat?.toString(),
       'lng': lng?.toString(),
+      'root_detected': rootDetected ? '1' : '0',
+      'mock_location': mockLocation ? '1' : '0',
     });
   }
 
@@ -781,6 +814,9 @@ class SihadirService {
     required String deviceId,
     required String qr,
     required GeoFix? geo,
+    bool rootDetected = false,
+    bool mockLocationFlag = false,
+    bool locationInjectedFlag = false,
   }) async {
     final s = await studentByDevice(deviceId);
     if (s == null) {
@@ -789,6 +825,9 @@ class SihadirService {
         {'need_register': true},
       );
     }
+
+    final n = now();
+    final today = _fmtDate(n);
 
     // 1. Validasi QR
     final validQr = await ensureQrToken();
@@ -812,9 +851,38 @@ class SihadirService {
         'Lokasi dicurigai palsu/tidak akurat',
         lat: geo.lat,
         lng: geo.lng,
+        mockLocation: true,
+      );
+      await _notifySecurity(
+        s,
+        'LokasiPalsu',
+        '[SIHADIR] PERINGATAN KEAMANAN: ${s['name']} (${s['kelas']}) mencoba absen dengan lokasi palsu/tidak akurat '
+        'pada ${n.hour.toString().padLeft(2, '0')}:${n.minute.toString().padLeft(2, '0')} WIB, ${n.day}/${n.month}/${n.year}.',
       );
       return ApiResult.fail(
-        'Lokasi tidak dapat dipercaya (palsu atau terlalu tidak akurat).',
+        'Lokasi tidak dapat dipercaya (palsu atau terlalu tidak akurat). Laporan telah dikirim ke orang tua, BK, dan guru.',
+        {'result': 'Ditolak'},
+      );
+    }
+
+    // Anti-injek lokasi dari klien: flags yang dikirim aplikasi seluler.
+    if (mockLocationFlag || locationInjectedFlag) {
+      await _logReject(
+        s,
+        deviceId,
+        'Injek lokasi dari klien (mock_location=${mockLocationFlag}, location_injected=${locationInjectedFlag})',
+        lat: geo.lat,
+        lng: geo.lng,
+        mockLocation: true,
+      );
+      await _notifySecurity(
+        s,
+        'LokasiPalsu',
+        '[SIHADIR] PERINGATAN KEAMANAN: ${s['name']} (${s['kelas']}) mencoba absen dengan lokasi palsu/di-injek '
+        'pada ${n.hour.toString().padLeft(2, '0')}:${n.minute.toString().padLeft(2, '0')} WIB, ${n.day}/${n.month}/${n.year}.',
+      );
+      return ApiResult.fail(
+        'Lokasi tidak dapat dipercaya (injek lokasi terdeteksi). Laporan telah dikirim ke orang tua, BK, dan guru.',
         {'result': 'Ditolak'},
       );
     }
@@ -839,8 +907,6 @@ class SihadirService {
     }
 
     // 3. Cek hari libur / hari non-kerja & duplikat / absen pulang
-    final n = now();
-    final today = _fmtDate(n);
     final holidayReason = await checkHolidayOrNonWorkday(today);
     if (holidayReason != null) {
       await _logReject(s, deviceId, 'Hari libur/non-kerja: $holidayReason', lat: geo.lat, lng: geo.lng);
@@ -911,12 +977,25 @@ class SihadirService {
       'lng': geo.lng.toString(),
       'distance': dist.toStringAsFixed(1),
       'device_id': deviceId,
+      'root_detected': rootDetected ? '1' : '0',
+      'mock_location': '0',
     });
 
     final msg =
         "[SIHADIR] ${s['name']} (${s['kelas']}) ${status == 'Hadir' ? 'hadir' : 'TERLAMBAT'} "
         "di sekolah pukul ${timeStr.substring(0, 5)} WIB, ${n.day.toString().padLeft(2, '0')}/${n.month.toString().padLeft(2, '0')}/${n.year}.";
     _enqueueNotif(s, status, msg);
+
+    // Peringatan keamanan ketika perangkat terdeteksi di-root: kirim ke
+    // orang tua (wali), guru walikelas, dan BK. Absen tetap dicatat.
+    if (rootDetected) {
+      await _notifySecurity(
+        s,
+        'RootTerdeteksi',
+        '[SIHADIR] PERINGATAN KEAMANAN: perangkat ${s['name']} (${s['kelas']}) terdeteksi di-root. '
+        'Absensi ${status.toLowerCase()} pukul ${timeStr.substring(0, 5)} WIB tetap dicatat.',
+      );
+    }
 
     // 5. Putar QR token otomatis setelah digunakan 1 siswa
     //    (data siswa per kelas/jurusan tidak ikut berubah).
@@ -928,7 +1007,8 @@ class SihadirService {
       'time': timeStr,
       'distance': dist.round(),
       'qr_rotated': true,
-    }, 'Absensi berhasil: $status');
+      'root_detected': rootDetected,
+    }, 'Absensi berhasil: $status${rootDetected ? ' (peringatan root dikirim ke orang tua, BK, guru)' : ''}');
   }
 
   Future<List<Map<String, dynamic>>> getMyHistory(String deviceId) async {

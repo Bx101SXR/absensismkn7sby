@@ -26,10 +26,10 @@ Setiap node (`lokal`, `cloud1`..`cloud4`) menyimpan tabel berikut dengan kolom `
 2. `kelas`: `name`, `jurusan`, `active`
 3. `students`: `nis`, `name`, `kelas`, `jurusan`, `absen_no`, `wali_name`, `wali_phone` *(AES-256-GCM)*, `guruwali_name`, `guruwali_phone` *(AES-256-GCM)*, `device_id`, `active`
 4. `settings`: `value` (`school_name`, `school_lat`, `school_lng`, `radius_m`, `cutoff`, `checkout_time`, `workdays`, `qr_token`, `wa_provider`, `wa_gateway_url`, `wa_gateway_token`, `supabase_url`, `supabase_key`)
-5. `attendance`: `student_id`, `date`, `time`, `checkout_time`, `status`, `lat` *(AES-256-GCM)*, `lng` *(AES-256-GCM)*, `distance`, `device_id`
+5. `attendance`: `student_id`, `date`, `time`, `checkout_time`, `status`, `lat` *(AES-256-GCM)*, `lng` *(AES-256-GCM)*, `distance`, `device_id`, `root_detected`, `mock_location`
 6. `holidays`: `date`, `name`, `active`
 7. `leaves`: `student_id`, `date`, `type`, `reason`, `status`, `decided_by`
-8. `rejections`: `student_id`, `device_id`, `reason`, `ts`, `lat` *(AES-256-GCM)*, `lng` *(AES-256-GCM)*
+8. `rejections`: `student_id`, `device_id`, `reason`, `ts`, `lat` *(AES-256-GCM)*, `lng` *(AES-256-GCM)*, `root_detected`, `mock_location`
 9. `notifs`: `student_id`, `kind`, `to_name`, `to_phone` *(AES-256-GCM)*, `message`, `status`, `ts`
 10. `resets`: `username`, `token`, `used`
 
@@ -130,3 +130,19 @@ Selain OpenWA, SIHADIR mendukung **Convia** (https://convia.id/) sebagai gateway
 - `Convia Phone Number ID` — ID nomor telepon WhatsApp yang terdaftar di Convia
 
 Backend akan menyesuaikan format payload dan header otomatis menurut provider yang dipilih (`openwa`, `convia`, atau `wati`).
+
+---
+
+## Anti Palsu Lokasi & Deteksi Root (Aplikasi Siswa)
+
+Sebelum absensi dikirim, aplikasi siswa melakukan pemeriksaan integritas lokasi dan perangkat:
+
+- **Anti Fake GPS / Injek Lokasi:** menolak absensi jika sistem menandai lokasi sebagai palsu (`isMock`), opsi "izinkan lokasi palsu" aktif di Android, aplikasi pemalsu lokasi terpasang, atau stempel waktu lokasi terlalu lama (indikasi replay/rekaman lokasi).
+- **Anti Injek Lokasi dari Klien:** server memvalidasi flag lokasi yang dikirim aplikasi dan menolak absensi jika injeksi terdeteksi.
+- **Deteksi Root:** pemeriksaan binary `su`, build tags `test-keys`, dan aplikasi manajemen root (Magisk, SuperSU, Xposed, dst).
+
+**Konsekuensi pelanggaran:**
+- Lokasi palsu/injek → absensi **ditolak**, dicatat ke tabel `rejections`, dan pemberitahuan WhatsApp dikirim ke **orang tua (wali), guru walikelas, dan BK**.
+- Perangkat **di-root** → absensi tetap dicatat, tetapi pemberitahuan peringatan keamanan dikirim ke **orang tua, BK, dan guru**, dan status `root_detected` disimpan pada catatan absensi.
+
+Semua peristiwa dicatat di backend dan tersedia melalui `GET /api/admin/log` (rejections & notifs) bagi admin dan BK.
