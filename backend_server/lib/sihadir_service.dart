@@ -60,6 +60,7 @@ class SihadirService {
   final Map<String, List<int>> _loginFailures = {};
   final Map<String, List<int>> _resetFailures = {};
   final Map<String, String> _settingsCache = {};
+  final Map<String, String> _openWaSessionCache = {};
   final List<Future<void>> _pendingNotifs = [];
   bool? _hasHolidaysCache;
   DateTime? nowOverride;
@@ -425,8 +426,8 @@ class SihadirService {
     final p = provider.trim().toLowerCase();
     switch (p) {
       case 'openwa':
-        if (sessionId.isNotEmpty) {
-          return '$base/api/sessions/$sessionId/messages/send-text';
+        if (base.contains('/api/sessions/') && base.contains('/send-text')) {
+          return base;
         }
         return '$base/api/sessions/$sessionId/messages/send-text';
       case 'convia':
@@ -455,16 +456,62 @@ class SihadirService {
     return headers;
   }
 
+  Future<String> _resolveOpenWaSendUrl(String rawUrl, String token) async {
+    final u = rawUrl.trim();
+    if (u.contains('/api/sessions/') && u.contains('/send-text')) return u;
+    var base = u.replaceAll(RegExp(r'/+$'), '');
+    if (base.endsWith('/api')) base = base.substring(0, base.length - 4);
+    final cached = _openWaSessionCache[base];
+    if (cached != null && cached.isNotEmpty) return cached;
+
+    try {
+      final resp = await http
+          .get(
+            Uri.parse('$base/api/sessions'),
+            headers: {if (token.isNotEmpty) 'X-API-Key': token},
+          )
+          .timeout(const Duration(seconds: 5));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final decoded = jsonDecode(resp.body);
+        String? sessionId;
+        if (decoded is Map && decoded['id'] != null) {
+          sessionId = decoded['id'].toString();
+        } else {
+          final list = decoded is List
+              ? decoded
+              : (decoded is Map && decoded['sessions'] is List ? decoded['sessions'] as List : const []);
+          for (final item in list) {
+            if (item is Map && item['id'] != null) {
+              sessionId ??= item['id'].toString();
+              if (item['status']?.toString() == 'ready') {
+                sessionId = item['id'].toString();
+                break;
+              }
+            }
+          }
+        }
+        if (sessionId != null && sessionId.isNotEmpty) {
+          final resolved = '$base/api/sessions/$sessionId/messages/send-text';
+          _openWaSessionCache[base] = resolved;
+          return resolved;
+        }
+      }
+    } catch (_) {}
+    return resolveWaUrl('openwa', rawUrl);
+  }
+
   Future<String> _sendWa(String to, String message) async {
     final rawUrl = await getSetting('wa_gateway_url');
     if (rawUrl.trim().isEmpty) {
       return 'terkirim (simulasi)';
     }
-    final provider = await getSetting('wa_provider');
-    final token = await getSetting('wa_gateway_token');
+    final rawProvider = await getSetting('wa_provider');
+    final token = (await getSetting('wa_gateway_token')).trim();
     final sessionId = await getSetting('wa_session_id');
     final conviaPhoneId = await getSetting('wa_convia_phone_id');
-    final p = provider.trim().toLowerCase();
+    final p = rawProvider.trim().isNotEmpty
+        ? rawProvider.trim().toLowerCase()
+        : (rawUrl.contains('/messages/send-text') ? 'openwa' : '');
 
     final payload = buildWaPayload(p, to, message);
 
@@ -473,7 +520,9 @@ class SihadirService {
       payload['whatsapp_phone_number_id'] = conviaPhoneId.trim();
     }
 
-    final sendUrl = _waSendUrl(rawUrl, p, sessionId);
+    final sendUrl = (p == 'openwa' && sessionId.trim().isEmpty)
+        ? await _resolveOpenWaSendUrl(rawUrl, token)
+        : _waSendUrl(rawUrl, p, sessionId);
     final headers = _waHeaders(p, token);
 
     final resp = await http
@@ -485,6 +534,9 @@ class SihadirService {
         .timeout(const Duration(seconds: 5));
     if (resp.statusCode >= 200 && resp.statusCode < 300) {
       return 'terkirim';
+    }
+    if (p == 'openwa' && (resp.statusCode == 400 || resp.statusCode == 404)) {
+      _openWaSessionCache.clear();
     }
     throw HttpException('HTTP ${resp.statusCode}');
   }
