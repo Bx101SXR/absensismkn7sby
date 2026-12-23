@@ -1,92 +1,88 @@
-# SIHADIR – Sistem Monitoring Absensi Siswa (QR Code + GPS)
-Implementasi Output Minggu 6 / Project Charter (Minggu 4) – Kelompok SIHADIR, mitra SMKN 7 Surabaya.
+# SIHADIR — Sistem Monitoring Absensi Siswa (QR Code + GPS)
 
-## Menjalankan (Windows)
-1. Pasang Flutter/Dart SDK dan pastikan `dart` serta `flutter` tersedia di PATH.
-2. Jalankan `flutter build web --release` di folder `flutter_app`.
-3. Klik dua kali `run.bat`, atau jalankan `dart run backend_server/bin/server.dart`.
-4. Buka `http://localhost:5000/`.
+Implementasi Capstone Project **SIHADIR** untuk mitra **SMKN 7 Surabaya** menggunakan arsitektur **Client–Server 100% Dart & Flutter**.
 
-Akun demo: `admin/admin123` · `guru_rpl/guru123` · `guru_tkj/guru123` · `bk/bk12345` · `wali/wali123`.
-**Ganti semua kata sandi sebelum dipakai nyata.** Mode demo (simulasi lokasi di halaman siswa) dimatikan dengan `SIHADIR_DEMO=0`.
+---
 
-Kamera & GPS di browser HP hanya aktif lewat **HTTPS** (atau `localhost`). Untuk uji di HP, pakai tunnel HTTPS
-(mis. `cloudflared`/`ngrok`) atau reverse proxy HTTPS. Tanpa kamera, siswa tetap bisa mengetik kode QR.
+## Struktur Proyek
 
-## Pemetaan ke dokumen
-| Kebutuhan | Di program |
-|---|---|
-| FR-01 login Guru/BK/Admin/Wali, reset kata sandi | `/login`, JWT HS256, hash kata sandi PBKDF2, reset via kode WhatsApp, kunci 5x gagal |
-| FR-02 data master | `/master`: siswa, kelas, wali & guru wali, pengguna, impor Excel/CSV; `/pengaturan`: area sekolah (lat/lng/radius) & satu batas jam masuk |
-| FR-03 absen QR + GPS tanpa login | `/absen`: scan pertama = pilih nama → tautkan Hardware ID; urutan validasi QR → radius → duplikat → Hadir/Terlambat |
-| FR-04 rekap per jurusan, ekspor | `/rekap`: Guru = jurusannya saja, BK = semua; PDF & Excel; daftar terlambat |
-| FR-05 notifikasi WhatsApp | ke wali murid & guru wali; isi `WA_GATEWAY_URL` (POST JSON `{to,message}`) – kosong = simulasi |
-| FR-06 izin/sakit | siswa mengajukan, guru menyetujui; tombol *Proses Alpa* mengirim notifikasi alpa kecuali izin/sakit disetujui |
-| NFR-01 AES-256 | AES-256-GCM untuk no. WhatsApp & koordinat; kunci di folder `keys/` (terpisah dari database) |
-| NFR-02 SHA-256 | hash tiap baris; dicek saat push & sinkronisasi; baris rusak tidak disebarkan |
-| NFR-03 failover | node `lokal` + `cloud1..4`; matikan `lokal` di `/pengaturan` → otomatis pindah ke node aktif terbaru, pulih = disamakan |
-| NFR-05/09 | otorisasi per peran di API; setiap penolakan & kegagalan kirim tercatat |
-
-## Catatan penting – beda dengan rancangan
-- **Stack**: aplikasi utama menggunakan Flutter Web, backend REST Dart, dan SQLite multi-node. Siswa memakai aplikasi Flutter; lima database memakai SQLite per node dengan logika push/hash/failover.
-- **Hardware ID**: sesuai catatan terbuka di SRS, MAC/IP tidak bisa dibaca di HP modern, jadi dipakai ID acak stabil yang disimpan di browser/aplikasi. Admin dapat mereset perangkat siswa (ganti HP). Menghapus data browser = perlu reset.
-- **Lokasi palsu**: dicek akurasi & penanda mock dari klien; deteksi penuh fake-GPS butuh aplikasi native.
-- **Nomor WhatsApp & gateway** belum tersambung ke layanan nyata (perlu penyedia gateway).
-
-## Uji
-Backend menggunakan Dart test/analyzer dan tidak memerlukan Python.
-Fitur yang tersedia: login/reset, master siswa/kelas/pengguna, impor CSV/XLSX, ekspor CSV/XLSX/PDF, absensi QR/GPS, izin/sakit, rekap, WhatsApp, Supabase, failover, dan pemrosesan alpa/siswa tidak aktif.
-
-## Konfigurasi WhatsApp
-
-Notifikasi WA terkirim ke `wali_phone` dan `guruwali_phone` siswa saat absen, izin/sakit, dan reset kata sandi.
-
-### Cara 1: Melalui halaman Pengaturan (admin)
-Login sebagai admin → `/pengaturan` → isi:
-- **URL Gateway WA** – endpoint gateway, mis. `https://wa-gateway.example.com/send`
-- **Token Gateway WA** – token otorisasi gateway
-
-Simpan, lalu coba fitur absen / reset kata sandi. Jika kosong, sistem berjalan dalam **mode simulasi** (tidak benar-benar kirim WA).
-
-### Cara 2: Variabel lingkungan
-Tambahkan ke `run.bat` / `run.sh` (atau environment system):
-
-```
-WA_GATEWAY_URL=https://wa-gateway.example.com/send
-WA_GATEWAY_TOKEN=token-rahasia-anda
+```text
+sihadir_system/
+├── backend_server/       # Dart REST API Server, Multi-Node SQLite/Supabase, AES-256-GCM, SHA-256, JWT
+├── mobile_siswa/         # Aplikasi Flutter Siswa (Android/Windows) — tanpa login, Hardware ID, QR + GPS
+├── web_dashboard/        # Dashboard Web Flutter (Chrome/Edge) — Guru, BK, Admin, Wali Murid
+├── docs/                 # Paket Desain Sistem, Slide Presentasi, Catatan Dosen, Status Fitur
+├── run_all.bat           # Peluncur otomatis Backend + Web Dashboard + Aplikasi Siswa (Windows)
+└── run_all.ps1
 ```
 
-Variabel lingkungan lebih diutamakan dari pengaturan di database.
+---
 
-### Format nomor
-Nomor WhatsApp harus berformat internasional tanpa tanda `+`, mis. `6281234567890`. Pastikan nomor sudah terdaftar di WhatsApp gateway yang digunakan.
+## Skema Basis Data (Multi-Node SQLite & Supabase)
 
-### Format payload gateway
-Gateway harus terima POST JSON:
-```json
-{"to": "6281234567890", "message": "Pesan notifikasi SIHADIR"}
-```
+Setiap node (`lokal`, `cloud1`..`cloud4`) menyimpan tabel berikut dengan kolom `id`, `deleted`, `updated_at`, dan `row_hash` (**SHA-256**):
 
-### Catatan
-- Jika gateway tidak tersedia / gagal kirim, status gagal dicatat di tabel `notifs` tapi tidak mengganggu proses absen.
-- Untuk produksi, ganti semua kata sandi demo dan gunakan HTTPS.
+1. `users`: `username`, `pw_hash` (PBKDF2), `role` (`admin`/`guru`/`bk`/`wali`), `jurusan`, `name`, `phone` *(AES-256-GCM)*, `student_id`, `active`
+2. `kelas`: `name`, `jurusan`, `active`
+3. `students`: `nis`, `name`, `kelas`, `jurusan`, `absen_no`, `wali_name`, `wali_phone` *(AES-256-GCM)*, `guruwali_name`, `guruwali_phone` *(AES-256-GCM)*, `device_id`, `active`
+4. `settings`: `value` (`school_name`, `school_lat`, `school_lng`, `radius_m`, `cutoff`, `checkout_time`, `workdays`, `qr_token`, `wa_provider`, `wa_gateway_url`, `wa_gateway_token`, `supabase_url`, `supabase_key`)
+5. `attendance`: `student_id`, `date`, `time`, `checkout_time`, `status`, `lat` *(AES-256-GCM)*, `lng` *(AES-256-GCM)*, `distance`, `device_id`
+6. `holidays`: `date`, `name`, `active`
+7. `leaves`: `student_id`, `date`, `type`, `reason`, `status`, `decided_by`
+8. `rejections`: `student_id`, `device_id`, `reason`, `ts`, `lat` *(AES-256-GCM)*, `lng` *(AES-256-GCM)*
+9. `notifs`: `student_id`, `kind`, `to_name`, `to_phone` *(AES-256-GCM)*, `message`, `status`, `ts`
+10. `resets`: `username`, `token`, `used`
 
-## Menjalankan Flutter Web sebagai front-end utama (migrasi penuh)
-Server Dart menyajikan build Flutter Web dari `flutter_app/build/web`, sehingga `http://<IP-komputer>:5000` langsung membuka aplikasi SIHADIR Flutter (siswa & staf dalam satu aplikasi). Backend Dart menyediakan API yang sama (`/api/*`) tanpa Flask/Python.
+---
 
-Sebelum menjalankan `run.bat` pertama kali, build Flutter Web:
+## Cara Menjalankan Aplikasi
 
+### Opsi 1 — Otomatis (Windows)
+Klik dua kali **`run_all.bat`** di folder root proyek. Skrip akan menjalankan:
+1. `backend_server` di `http://localhost:5000`
+2. `web_dashboard` di `http://localhost:8080` (terbuka di browser)
+3. `mobile_siswa` di Windows Desktop
+
+### Opsi 2 — Manual per Komponen
+1. **Backend Server**:
+   ```powershell
+   cd backend_server
+   dart run bin/server.dart
+   ```
+   *(Untuk HTTPS produksi, set variabel lingkungan `SSL_CERT` dan `SSL_KEY`.)*
+2. **Web Dashboard (Chrome / Edge)**:
+   ```powershell
+   cd web_dashboard
+   flutter run --no-pub -d web-server --web-port 8080
+   ```
+   Lalu buka `http://localhost:8080`.
+3. **Aplikasi Mobile Siswa (Android / Windows)**:
+   ```powershell
+   cd mobile_siswa
+   flutter run --no-pub -d android   # atau -d windows
+   ```
+
+### Akun Demo Default
+| Peran | Username | Kata Sandi |
+|---|---|---|
+| Admin | `admin` | `admin123` |
+| Guru RPL | `guru_rpl` | `guru123` |
+| Guru TKJ | `guru_tkj` | `guru123` |
+| Guru BK | `bk` | `bk12345` |
+| Wali Murid | `wali` | `wali123` |
+
+---
+
+## Pengujian Otomatis
 ```powershell
-# Di folder flutter_app
-flutter pub get
-flutter build web --release
+cd backend_server
+dart test
 ```
+Menjalankan pengujian end-to-end REST API (FR-01 s.d. FR-06, rotasi QR sekali pakai, masuk/pulang, hari libur, rekap bulanan, dan Backup/Restore JSON).
 
-Lalu jalankan `run.bat` (Windows) atau `run.sh` (Linux/Mac) seperti biasa. Flutter Web akan tersedia di:
-- `http://localhost:5000/` — komputer itu sendiri
-- `http://<IP-komputer>:5000/` — dari ponsel/lain di jaringan yang sama
+---
 
-Catatan:
-- Flutter Web menentukan base URL API secara otomatis dari origin yang sama dengan server Dart (same-origin, tanpa masalah CORS). Untuk build native (APK), base URL default adalah emulator Android (`10.0.2.2:5000`); ganti melalui layar **Pengaturan** jika dijalankan di perangkat fisik.
-- Scan QR via kamera memerlukan build native. Di Flutter Web, siswa mengetik kode QR secara manual (fitur absensi tetap sama).
-- Folder `build/web` dihasilkan oleh `flutter build web` dan sudah diabaikan git (`.gitignore`).
+## Dokumentasi Lanjutan
+- [Indeks Dokumentasi (`docs/README.md`)](docs/README.md)
+- [Paket Desain Sistem (`docs/paket_desain_sistem.md`)](docs/paket_desain_sistem.md)
+- [Slide Presentasi & Catatan Dosen (`docs/slide_presentasi_capstone.md`)](docs/slide_presentasi_capstone.md)

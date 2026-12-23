@@ -4,3 +4,4 @@ Folder ini berisi dokumentasi teknis dan perancangan untuk **SIHADIR — Sistem 
 
 - [Paket Desain Sistem (Diagram Proses, Use Case, Activity Diagram, User Flow, Traceability Matrix, Wireframe)](paket_desain_sistem.md)
 - [Slide Presentasi & Catatan Perbaikan Dosen](slide_presentasi_capstone.md)
+- [Status Fitur, Integrasi, & Kendala (Minggu 10)](status_fitur_minggu10.md)
