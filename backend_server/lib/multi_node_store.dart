@@ -15,6 +15,7 @@ const Map<String, List<String>> kStoreSchema = {
   'students': [
     'nis', 'name', 'kelas', 'jurusan', 'absen_no', 'wali_name', 'wali_phone',
     'guruwali_name', 'guruwali_phone', 'device_id', 'last_active_at', 'active',
+    'pw_hash',
   ],
   'settings': ['value'],
   'attendance': [

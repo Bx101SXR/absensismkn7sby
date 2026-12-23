@@ -51,11 +51,8 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
   Map<String, dynamic>? _summary;
   String? _err;
 
-  List<String> _kelasList = [];
-  String? _selKelas;
-  List<Map<String, dynamic>> _siswaList = [];
-  String? _selSiswaId; // menyimpan nomor absen siswa yang dipilih
-  final _nisCtrl = TextEditingController();
+  final _nisCtrl = TextEditingController(); // NISN siswa (ID login)
+  final _pwCtrl = TextEditingController();
 
   MobileScannerController? _scannerCtrl;
   bool _torchOn = false;
@@ -89,6 +86,7 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
     _izinDateCtrl.dispose();
     _izinReasonCtrl.dispose();
     _nisCtrl.dispose();
+    _pwCtrl.dispose();
     super.dispose();
   }
 
@@ -117,14 +115,10 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
           _sec = _Sec.home;
         });
       } else {
-        final ks = await _api.getPublicKelas();
         setState(() {
           _student = null;
-          _kelasList = ks;
-          _selKelas = ks.isNotEmpty ? ks.first : null;
           _sec = _Sec.register;
         });
-        await _loadSiswa();
       }
     } catch (e) {
       setState(() {
@@ -132,15 +126,6 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
         _sec = _Sec.offline;
       });
     }
-  }
-
-  Future<void> _loadSiswa() async {
-    if (_selKelas == null) return;
-    final list = await _api.getPublicSiswa(_selKelas!);
-    setState(() {
-      _siswaList = list;
-      _selSiswaId = list.isNotEmpty ? list.first['absen_no'].toString() : null;
-    });
   }
 
   Future<void> _openScanner() async {
@@ -165,24 +150,80 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
     await old?.dispose();
   }
 
-  Future<void> _register() async {
-    if (_selKelas == null || _selSiswaId == null) return;
-    final nis = _nisCtrl.text.trim();
-    if (nis.isEmpty) {
+  Future<void> _login() async {
+    final nisn = _nisCtrl.text.trim();
+    final pw = _pwCtrl.text;
+    if (nisn.isEmpty || pw.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Masukkan NIS untuk verifikasi identitas'), backgroundColor: Colors.red),
+        const SnackBar(content: Text('Masukkan NISN dan password'), backgroundColor: Colors.red),
       );
       return;
     }
-    final res = await _api.registerDevice(_deviceId, _selKelas!, _selSiswaId!, nis);
+    final res = await _api.studentLogin(_deviceId, nisn, pw);
     if (!mounted) return;
     if (res['ok'] == true) {
+      _pwCtrl.clear();
+      final mustChange = (res['student'] as Map?)?['must_change'] == true;
+      if (mustChange) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Anda masih memakai password default (NISN). Sebaiknya segera ganti password.'),
+            backgroundColor: Color(0xFFF59E0B),
+          ),
+        );
+      }
       await _init();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res['message']?.toString() ?? 'Gagal mendaftar'), backgroundColor: Colors.red),
+        SnackBar(content: Text(res['message']?.toString() ?? 'Gagal masuk'), backgroundColor: Colors.red),
       );
     }
+  }
+
+  Future<void> _changePassword() async {
+    final oldCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Ganti Password'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: oldCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Password lama', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: newCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Password baru (min. 6)', border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
+        ],
+      ),
+    );
+    if (ok != true) {
+      oldCtrl.dispose();
+      newCtrl.dispose();
+      return;
+    }
+    final res = await _api.changePassword(_deviceId, oldCtrl.text, newCtrl.text);
+    oldCtrl.dispose();
+    newCtrl.dispose();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res['message']?.toString() ?? (res['ok'] == true ? 'Berhasil' : 'Gagal')),
+        backgroundColor: res['ok'] == true ? const Color(0xFF16A34A) : Colors.red,
+      ),
+    );
   }
 
   Future<void> _submitQr(String qr) async {
@@ -218,7 +259,7 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Keluar dari Akun Siswa'),
-        content: const Text('Anda akan keluar dari sesi siswa saat ini dan kembali ke pemilihan identitas.'),
+        content: const Text('Anda akan keluar dari sesi siswa saat ini dan kembali ke halaman login.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
           FilledButton(
@@ -258,6 +299,12 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
         ),
         actions: [
           IconButton(tooltip: 'Muat ulang', icon: const Icon(Icons.refresh), onPressed: _init),
+          if (_student != null)
+            IconButton(
+              tooltip: 'Ganti Password',
+              icon: const Icon(Icons.key),
+              onPressed: _changePassword,
+            ),
           if (_student != null)
             IconButton(
               tooltip: 'Keluar',
@@ -309,51 +356,39 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
               children: [
                 const Icon(Icons.verified_user_outlined, size: 44, color: Color(0xFF0D3B8E)),
                 const SizedBox(height: 10),
-                const Text('Konfirmasi Identitas', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const Text('Login Siswa', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 6),
                 const Text(
-                  'Pilih kelas & namamu, lalu masukkan NIS untuk verifikasi. Perangkat ditautkan tanpa perlu login akun.',
+                  'Masuk dengan NISN dan password. Password awal = NISN kamu — segera ganti setelah masuk.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
                 ),
                 const SizedBox(height: 18),
-                DropdownButtonFormField<String>(
-                  initialValue: _selKelas,
-                  decoration: const InputDecoration(labelText: 'Kelas', border: OutlineInputBorder()),
-                  items: _kelasList.map((k) => DropdownMenuItem(value: k, child: Text(k))).toList(),
-                  onChanged: (v) async {
-                    setState(() => _selKelas = v);
-                    await _loadSiswa();
-                  },
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _selSiswaId,
-                  decoration: const InputDecoration(labelText: 'Nama Siswa', border: OutlineInputBorder()),
-                  items: _siswaList
-                      .map((s) => DropdownMenuItem<String>(
-                            value: s['absen_no'].toString(),
-                            child: Text('${s['absen_no']}. ${s['name']}'),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setState(() => _selSiswaId = v),
-                ),
-                const SizedBox(height: 12),
                 TextField(
                   controller: _nisCtrl,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                    labelText: 'NIS (Nomor Induk Siswa)',
-                    helperText: 'Sesuai kartu pelajar / data sekolah',
+                    labelText: 'NISN',
+                    helperText: 'Nomor Induk Siswa Nasional',
                     border: OutlineInputBorder(),
                   ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _pwCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Password',
+                    border: OutlineInputBorder(),
+                  ),
+                  onSubmitted: (_) => _login(),
                 ),
                 const SizedBox(height: 18),
                 SizedBox(
                   height: 48,
                   child: FilledButton(
-                    onPressed: _selSiswaId == null ? null : _register,
-                    child: const Text('Ini Saya — Tautkan Perangkat'),
+                    onPressed: _login,
+                    child: const Text('Masuk'),
                   ),
                 ),
               ],
