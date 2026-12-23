@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:geolocator/geolocator.dart';
 
 import 'services/student_api.dart';
 
@@ -43,8 +44,6 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
   _Sec _sec = _Sec.loading;
   String _deviceId = '';
   String _schoolName = 'SMKN 7 Surabaya';
-  double _schoolLat = -7.2575;
-  double _schoolLng = 112.7521;
   String _cutoff = '07:00';
   String _radiusM = '150';
   Map<String, dynamic>? _student;
@@ -57,8 +56,6 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
   MobileScannerController? _scannerCtrl;
   bool _torchOn = false;
   final _qrCtrl = TextEditingController();
-  final _latCtrl = TextEditingController(text: '-7.2575');
-  final _lngCtrl = TextEditingController(text: '112.7521');
   bool _busy = false;
   Map<String, dynamic>? _lastResult;
 
@@ -81,8 +78,6 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
   void dispose() {
     _scannerCtrl?.dispose();
     _qrCtrl.dispose();
-    _latCtrl.dispose();
-    _lngCtrl.dispose();
     _izinDateCtrl.dispose();
     _izinReasonCtrl.dispose();
     _nisCtrl.dispose();
@@ -101,10 +96,6 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
       _schoolName = cfg['school']?.toString() ?? _schoolName;
       _cutoff = cfg['cutoff']?.toString() ?? _cutoff;
       _radiusM = cfg['radius_m']?.toString() ?? _radiusM;
-      _schoolLat = double.tryParse(cfg['school_lat']?.toString() ?? '') ?? _schoolLat;
-      _schoolLng = double.tryParse(cfg['school_lng']?.toString() ?? '') ?? _schoolLng;
-      _latCtrl.text = _schoolLat.toString();
-      _lngCtrl.text = _schoolLng.toString();
 
       final st = await _api.deviceStatus(_deviceId);
       if (st['registered'] == true) {
@@ -226,15 +217,37 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
     );
   }
 
+  /// Ambil lokasi GPS ASLI dari perangkat. Tidak bisa diketik/di-override manual
+  /// oleh siswa; deteksi mock dikirim ke server (ditolak bila lokasi palsu).
+  Future<Position> _getCurrentPosition() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      throw 'GPS perangkat mati. Aktifkan Lokasi/GPS lalu coba lagi.';
+    }
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) {
+      perm = await Geolocator.requestPermission();
+    }
+    if (perm == LocationPermission.denied ||
+        perm == LocationPermission.deniedForever) {
+      throw 'Izin lokasi ditolak. Aktifkan izin lokasi untuk aplikasi ini.';
+    }
+    return Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+    );
+  }
+
   Future<void> _submitQr(String qr) async {
     if (_busy || qr.trim().isEmpty) return;
     setState(() => _busy = true);
     try {
+      final pos = await _getCurrentPosition();
       final res = await _api.submitAbsen(
         deviceId: _deviceId,
         qr: qr.trim(),
-        lat: double.tryParse(_latCtrl.text) ?? _schoolLat,
-        lng: double.tryParse(_lngCtrl.text) ?? _schoolLng,
+        lat: pos.latitude,
+        lng: pos.longitude,
+        accuracy: pos.accuracy,
+        mock: pos.isMocked,
       );
       final old = _scannerCtrl;
       _scannerCtrl = null;
@@ -660,46 +673,25 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _latCtrl,
-                        decoration: const InputDecoration(labelText: 'Lat GPS', border: OutlineInputBorder(), isDense: true),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF3FB),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.my_location, size: 18, color: Color(0xFF0D3B8E)),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Lokasi GPS diambil otomatis dari perangkat saat kirim absensi. Pastikan GPS aktif & tidak memakai fake GPS.',
+                          style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _lngCtrl,
-                        decoration: const InputDecoration(labelText: 'Lng GPS', border: OutlineInputBorder(), isDense: true),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () {
-                          _latCtrl.text = _schoolLat.toString();
-                          _lngCtrl.text = _schoolLng.toString();
-                        },
-                        child: const Text('GPS: Di Sekolah', style: TextStyle(fontSize: 12)),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () {
-                          _latCtrl.text = (_schoolLat + 0.02).toStringAsFixed(4);
-                          _lngCtrl.text = (_schoolLng + 0.02).toStringAsFixed(4);
-                        },
-                        child: const Text('GPS: Di Luar Area', style: TextStyle(fontSize: 12)),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 FilledButton(
