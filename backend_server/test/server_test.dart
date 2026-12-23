@@ -120,6 +120,52 @@ void main() {
     expect(pdfResp.bodyBytes.length, greaterThan(100));
   });
 
+  test('Student login: NISN + default password, wrong password rejected, change password', () async {
+    const dev = 'siswa-login-dev-01';
+    // Password awal = NISN (siswa belum pernah set password)
+    final ok1 = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/student/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev, 'nisn': '24001', 'password': '24001'}),
+    )).body);
+    expect(ok1['ok'], isTrue);
+    expect(ok1['student']['must_change'], isTrue);
+
+    // Password salah ditolak (401)
+    final bad = await http.post(
+      Uri.parse('$baseUrl/api/student/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev, 'nisn': '24001', 'password': 'salah'}),
+    );
+    expect(bad.statusCode, 401);
+    expect(jsonDecode(bad.body)['ok'], isFalse);
+
+    // Ganti password
+    final chg = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/student/password'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev, 'old_password': '24001', 'new_password': 'rahasiaku'}),
+    )).body);
+    expect(chg['ok'], isTrue);
+
+    // Password default lama kini ditolak
+    final usingOld = await http.post(
+      Uri.parse('$baseUrl/api/student/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev, 'nisn': '24001', 'password': '24001'}),
+    );
+    expect(usingOld.statusCode, 401);
+
+    // Password baru diterima & tidak lagi must_change
+    final ok2 = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/student/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev, 'nisn': '24001', 'password': 'rahasiaku'}),
+    )).body);
+    expect(ok2['ok'], isTrue);
+    expect(ok2['student']['must_change'], isFalse);
+  });
+
   test('Single-use QR auto-rotates after 1 student & student kelas/jurusan stay unchanged', () async {
     final adminLogin = jsonDecode((await http.post(
       Uri.parse('$baseUrl/api/login'),

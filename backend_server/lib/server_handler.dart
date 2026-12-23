@@ -173,6 +173,24 @@ class SihadirHttpHandler {
         );
         return _json(res, r.ok ? 200 : 409, {'ok': r.ok, 'message': r.message, 'student': r.data});
       }
+      if (method == 'POST' && path == '/api/student/login') {
+        final d = await _readJson(req);
+        final r = await service.studentLogin(
+          deviceId: d['device_id']?.toString() ?? '',
+          nisn: d['nisn']?.toString() ?? '',
+          password: d['password']?.toString() ?? '',
+        );
+        return _json(res, r.ok ? 200 : 401, {'ok': r.ok, 'message': r.message, 'student': r.data});
+      }
+      if (method == 'POST' && path == '/api/student/password') {
+        final d = await _readJson(req);
+        final r = await service.studentChangePassword(
+          deviceId: d['device_id']?.toString() ?? '',
+          oldPassword: d['old_password']?.toString() ?? '',
+          newPassword: d['new_password']?.toString() ?? '',
+        );
+        return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message});
+      }
       if (method == 'POST' && path == '/api/absen') {
         final d = await _readJson(req);
         final lat = double.tryParse(d['lat']?.toString() ?? '');

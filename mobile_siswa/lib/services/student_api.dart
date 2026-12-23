@@ -86,6 +86,28 @@ class StudentApi {
         'nis': nis,
       });
 
+  Future<Map<String, dynamic>> studentLogin(
+    String deviceId,
+    String nisn,
+    String password,
+  ) =>
+      _post('/api/student/login', {
+        'device_id': deviceId,
+        'nisn': nisn,
+        'password': password,
+      });
+
+  Future<Map<String, dynamic>> changePassword(
+    String deviceId,
+    String oldPassword,
+    String newPassword,
+  ) =>
+      _post('/api/student/password', {
+        'device_id': deviceId,
+        'old_password': oldPassword,
+        'new_password': newPassword,
+      });
+
   Future<Map<String, dynamic>> submitAbsen({
     required String deviceId,
     required String qr,
