@@ -27,3 +27,6 @@ flutter_app/linux/flutter/generated_plugin_registrant.h
 flutter_app/linux/flutter/generated_plugins.cmake
 flutter_app/macos/Flutter/ephemeral/
 flutter_app/macos/Flutter/GeneratedPluginRegistrant.swift
+
+# Laporan audit keamanan — simpan lokal, jangan publikasikan
+LAPORAN_AUDIT_KEAMANAN.md
