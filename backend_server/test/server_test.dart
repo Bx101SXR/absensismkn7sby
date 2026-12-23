@@ -44,14 +44,21 @@ void main() {
     expect(kelasRes['kelas'], contains('X RPL 1'));
 
     final siswaRes = jsonDecode((await http.get(Uri.parse('$baseUrl/api/public/siswa?kelas=X%20RPL%201'))).body);
-    final firstId = (siswaRes['siswa'] as List).first['id'].toString();
+    final firstSiswa = (siswaRes['siswa'] as List).first as Map;
+    // H2: endpoint publik tidak boleh membocorkan id internal siswa
+    expect(firstSiswa.containsKey('id'), isFalse);
 
-    // 2. Register device & submit absen
+    // 2. Register device (wajib verifikasi NIS) & submit absen
     const devId = 'android-device-001';
     final reg = jsonDecode((await http.post(
       Uri.parse('$baseUrl/api/device/register'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': devId, 'student_id': firstId}),
+      body: jsonEncode({
+        'device_id': devId,
+        'kelas': 'X RPL 1',
+        'absen_no': firstSiswa['absen_no'].toString(),
+        'nis': '24001',
+      }),
     )).body);
     expect(reg['ok'], isTrue);
 
@@ -134,12 +141,12 @@ void main() {
     await http.post(
       Uri.parse('$baseUrl/api/device/register'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': dev1, 'student_id': s1['id']}),
+      body: jsonEncode({'device_id': dev1, 'kelas': s1['kelas'], 'absen_no': s1['absen_no'].toString(), 'nis': s1['nis'].toString()}),
     );
     await http.post(
       Uri.parse('$baseUrl/api/device/register'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': dev2, 'student_id': s2['id']}),
+      body: jsonEncode({'device_id': dev2, 'kelas': s2['kelas'], 'absen_no': s2['absen_no'].toString(), 'nis': s2['nis'].toString()}),
     );
 
     final qr1 = jsonDecode((await http.get(
@@ -206,7 +213,7 @@ void main() {
     await http.post(
       Uri.parse('$baseUrl/api/device/register'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': devId, 'student_id': students[0]['id']}),
+      body: jsonEncode({'device_id': devId, 'kelas': students[0]['kelas'], 'absen_no': students[0]['absen_no'].toString(), 'nis': students[0]['nis'].toString()}),
     );
 
     // 1. Check-in at 06:50 on a Monday (2026-12-21)
@@ -390,7 +397,12 @@ void main() {
 
       final stuList = await service.store.query('students');
       final stu = stuList[1];
-      await service.registerDevice('dev_wa_test_openwa', stu['id'].toString());
+      await service.registerDevice(
+        deviceId: 'dev_wa_test_openwa',
+        kelas: stu['kelas'].toString(),
+        absenNo: stu['absen_no'].toString(),
+        nis: stu['nis'].toString(),
+      );
       final absenRes = await service.submitAbsen(
         deviceId: 'dev_wa_test_openwa',
         qr: await service.ensureQrToken(),
