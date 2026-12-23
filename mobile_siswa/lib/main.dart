@@ -54,7 +54,8 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
   List<String> _kelasList = [];
   String? _selKelas;
   List<Map<String, dynamic>> _siswaList = [];
-  String? _selSiswaId;
+  String? _selSiswaId; // menyimpan nomor absen siswa yang dipilih
+  final _nisCtrl = TextEditingController();
 
   MobileScannerController? _scannerCtrl;
   bool _torchOn = false;
@@ -87,6 +88,7 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
     _lngCtrl.dispose();
     _izinDateCtrl.dispose();
     _izinReasonCtrl.dispose();
+    _nisCtrl.dispose();
     super.dispose();
   }
 
@@ -137,7 +139,7 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
     final list = await _api.getPublicSiswa(_selKelas!);
     setState(() {
       _siswaList = list;
-      _selSiswaId = list.isNotEmpty ? list.first['id'].toString() : null;
+      _selSiswaId = list.isNotEmpty ? list.first['absen_no'].toString() : null;
     });
   }
 
@@ -164,8 +166,15 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
   }
 
   Future<void> _register() async {
-    if (_selSiswaId == null) return;
-    final res = await _api.registerDevice(_deviceId, _selSiswaId!);
+    if (_selKelas == null || _selSiswaId == null) return;
+    final nis = _nisCtrl.text.trim();
+    if (nis.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Masukkan NIS untuk verifikasi identitas'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+    final res = await _api.registerDevice(_deviceId, _selKelas!, _selSiswaId!, nis);
     if (!mounted) return;
     if (res['ok'] == true) {
       await _init();
@@ -303,7 +312,7 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                 const Text('Konfirmasi Identitas', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 6),
                 const Text(
-                  'Pilih kelas dan namamu. Perangkat ini akan ditautkan tanpa perlu login akun.',
+                  'Pilih kelas & namamu, lalu masukkan NIS untuk verifikasi. Perangkat ditautkan tanpa perlu login akun.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
                 ),
@@ -323,11 +332,21 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                   decoration: const InputDecoration(labelText: 'Nama Siswa', border: OutlineInputBorder()),
                   items: _siswaList
                       .map((s) => DropdownMenuItem<String>(
-                            value: s['id'].toString(),
+                            value: s['absen_no'].toString(),
                             child: Text('${s['absen_no']}. ${s['name']}'),
                           ))
                       .toList(),
                   onChanged: (v) => setState(() => _selSiswaId = v),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _nisCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'NIS (Nomor Induk Siswa)',
+                    helperText: 'Sesuai kartu pelajar / data sekolah',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
                 const SizedBox(height: 18),
                 SizedBox(

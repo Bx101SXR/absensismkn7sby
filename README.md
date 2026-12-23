@@ -130,19 +130,3 @@ Selain OpenWA, SIHADIR mendukung **Convia** (https://convia.id/) sebagai gateway
 - `Convia Phone Number ID` — ID nomor telepon WhatsApp yang terdaftar di Convia
 
 Backend akan menyesuaikan format payload dan header otomatis menurut provider yang dipilih (`openwa`, `convia`, atau `wati`).
-
----
-
-## Anti Palsu Lokasi & Deteksi Root (Aplikasi Siswa)
-
-Sebelum absensi dikirim, aplikasi siswa melakukan pemeriksaan integritas lokasi dan perangkat:
-
-- **Anti Fake GPS / Injek Lokasi:** menolak absensi jika sistem menandai lokasi sebagai palsu (`isMock`), opsi "izinkan lokasi palsu" aktif di Android, aplikasi pemalsu lokasi terpasang, atau stempel waktu lokasi terlalu lama (indikasi replay/rekaman lokasi).
-- **Anti Injek Lokasi dari Klien:** server memvalidasi flag lokasi yang dikirim aplikasi dan menolak absensi jika injeksi terdeteksi.
-- **Deteksi Root:** pemeriksaan binary `su`, build tags `test-keys`, dan aplikasi manajemen root (Magisk, SuperSU, Xposed, dst).
-
-**Konsekuensi pelanggaran:**
-- Lokasi palsu/injek → absensi **ditolak**, dicatat ke tabel `rejections`, dan pemberitahuan WhatsApp dikirim ke **orang tua (wali), guru walikelas, dan BK**.
-- Perangkat **di-root** → absensi tetap dicatat, tetapi pemberitahuan peringatan keamanan dikirim ke **orang tua, BK, dan guru**, dan status `root_detected` disimpan pada catatan absensi.
-
-Semua peristiwa dicatat di backend dan tersedia melalui `GET /api/admin/log` (rejections & notifs) bagi admin dan BK.
