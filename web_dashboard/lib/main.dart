@@ -1321,7 +1321,9 @@ class _PengaturanPageState extends State<_PengaturanPage> {
   final _cutoffCtrl = TextEditingController();
   final _checkoutCtrl = TextEditingController();
   final _workdaysCtrl = TextEditingController();
+  String _waProvider = '';
   final _waUrlCtrl = TextEditingController();
+  final _waTokenCtrl = TextEditingController();
   final _sbUrlCtrl = TextEditingController();
   final _sbKeyCtrl = TextEditingController();
   List<Map<String, dynamic>> _holidays = [];
@@ -1344,6 +1346,7 @@ class _PengaturanPageState extends State<_PengaturanPage> {
     _checkoutCtrl.dispose();
     _workdaysCtrl.dispose();
     _waUrlCtrl.dispose();
+    _waTokenCtrl.dispose();
     _sbUrlCtrl.dispose();
     _sbKeyCtrl.dispose();
     super.dispose();
@@ -1372,7 +1375,10 @@ class _PengaturanPageState extends State<_PengaturanPage> {
       _cutoffCtrl.text = p['cutoff']?.toString() ?? '';
       _checkoutCtrl.text = p['checkout_time']?.toString() ?? '15:00';
       _workdaysCtrl.text = p['workdays']?.toString() ?? '1,2,3,4,5,6';
+      final wp = (p['wa_provider']?.toString() ?? '').trim().toLowerCase();
+      _waProvider = const ['', 'openwa', 'baileys', 'convia'].contains(wp) ? wp : '';
       _waUrlCtrl.text = p['wa_gateway_url']?.toString() ?? '';
+      _waTokenCtrl.text = p['wa_gateway_token']?.toString() ?? '';
       _sbUrlCtrl.text = p['supabase_url']?.toString() ?? '';
       _sbKeyCtrl.text = p['supabase_key']?.toString() ?? '';
       _qrToken = p['qr_token']?.toString() ?? '';
@@ -1464,7 +1470,32 @@ class _PengaturanPageState extends State<_PengaturanPage> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  TextField(controller: _waUrlCtrl, decoration: const InputDecoration(labelText: 'WhatsApp Gateway URL', border: OutlineInputBorder())),
+                  DropdownButtonFormField<String>(
+                    initialValue: _waProvider,
+                    decoration: const InputDecoration(labelText: 'Provider WhatsApp Gateway', border: OutlineInputBorder()),
+                    items: const [
+                      DropdownMenuItem(value: '', child: Text('Generik (default)')),
+                      DropdownMenuItem(value: 'openwa', child: Text('OpenWA (rmyndharis/OpenWA)')),
+                      DropdownMenuItem(value: 'baileys', child: Text('Baileys')),
+                      DropdownMenuItem(value: 'convia', child: Text('Convia')),
+                    ],
+                    onChanged: (v) => setState(() => _waProvider = v ?? ''),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _waUrlCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'WhatsApp Gateway URL',
+                      hintText: 'https://openwa.../api/sessions/default/messages/send-text',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _waTokenCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'WhatsApp API Key / Token', border: OutlineInputBorder()),
+                  ),
                   const SizedBox(height: 10),
                   TextField(controller: _sbUrlCtrl, decoration: const InputDecoration(labelText: 'Supabase URL', border: OutlineInputBorder())),
                   const SizedBox(height: 10),
@@ -1480,7 +1511,9 @@ class _PengaturanPageState extends State<_PengaturanPage> {
                         'cutoff': _cutoffCtrl.text,
                         'checkout_time': _checkoutCtrl.text,
                         'workdays': _workdaysCtrl.text,
+                        'wa_provider': _waProvider,
                         'wa_gateway_url': _waUrlCtrl.text,
+                        'wa_gateway_token': _waTokenCtrl.text,
                         'supabase_url': _sbUrlCtrl.text,
                         'supabase_key': _sbKeyCtrl.text,
                       });
