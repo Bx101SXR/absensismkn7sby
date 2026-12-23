@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:geolocator/geolocator.dart';
 
 import 'services/student_api.dart';
 
@@ -43,24 +44,18 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
   _Sec _sec = _Sec.loading;
   String _deviceId = '';
   String _schoolName = 'SMKN 7 Surabaya';
-  double _schoolLat = -7.2575;
-  double _schoolLng = 112.7521;
   String _cutoff = '07:00';
   String _radiusM = '150';
   Map<String, dynamic>? _student;
   Map<String, dynamic>? _summary;
   String? _err;
 
-  List<String> _kelasList = [];
-  String? _selKelas;
-  List<Map<String, dynamic>> _siswaList = [];
-  String? _selSiswaId;
+  final _nisCtrl = TextEditingController(); // NISN siswa (ID login)
+  final _pwCtrl = TextEditingController();
 
   MobileScannerController? _scannerCtrl;
   bool _torchOn = false;
   final _qrCtrl = TextEditingController();
-  final _latCtrl = TextEditingController(text: '-7.2575');
-  final _lngCtrl = TextEditingController(text: '112.7521');
   bool _busy = false;
   Map<String, dynamic>? _lastResult;
 
@@ -83,10 +78,10 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
   void dispose() {
     _scannerCtrl?.dispose();
     _qrCtrl.dispose();
-    _latCtrl.dispose();
-    _lngCtrl.dispose();
     _izinDateCtrl.dispose();
     _izinReasonCtrl.dispose();
+    _nisCtrl.dispose();
+    _pwCtrl.dispose();
     super.dispose();
   }
 
@@ -101,10 +96,6 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
       _schoolName = cfg['school']?.toString() ?? _schoolName;
       _cutoff = cfg['cutoff']?.toString() ?? _cutoff;
       _radiusM = cfg['radius_m']?.toString() ?? _radiusM;
-      _schoolLat = double.tryParse(cfg['school_lat']?.toString() ?? '') ?? _schoolLat;
-      _schoolLng = double.tryParse(cfg['school_lng']?.toString() ?? '') ?? _schoolLng;
-      _latCtrl.text = _schoolLat.toString();
-      _lngCtrl.text = _schoolLng.toString();
 
       final st = await _api.deviceStatus(_deviceId);
       if (st['registered'] == true) {
@@ -115,14 +106,10 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
           _sec = _Sec.home;
         });
       } else {
-        final ks = await _api.getPublicKelas();
         setState(() {
           _student = null;
-          _kelasList = ks;
-          _selKelas = ks.isNotEmpty ? ks.first : null;
           _sec = _Sec.register;
         });
-        await _loadSiswa();
       }
     } catch (e) {
       setState(() {
@@ -130,15 +117,6 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
         _sec = _Sec.offline;
       });
     }
-  }
-
-  Future<void> _loadSiswa() async {
-    if (_selKelas == null) return;
-    final list = await _api.getPublicSiswa(_selKelas!);
-    setState(() {
-      _siswaList = list;
-      _selSiswaId = list.isNotEmpty ? list.first['id'].toString() : null;
-    });
   }
 
   Future<void> _openScanner() async {
@@ -163,28 +141,113 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
     await old?.dispose();
   }
 
-  Future<void> _register() async {
-    if (_selSiswaId == null) return;
-    final res = await _api.registerDevice(_deviceId, _selSiswaId!);
+  Future<void> _login() async {
+    final nisn = _nisCtrl.text.trim();
+    final pw = _pwCtrl.text;
+    if (nisn.isEmpty || pw.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Masukkan NISN dan password'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+    final res = await _api.studentLogin(_deviceId, nisn, pw);
     if (!mounted) return;
     if (res['ok'] == true) {
+      _pwCtrl.clear();
+      final mustChange = (res['student'] as Map?)?['must_change'] == true;
+      if (mustChange) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Anda masih memakai password default (NISN). Sebaiknya segera ganti password.'),
+            backgroundColor: Color(0xFFF59E0B),
+          ),
+        );
+      }
       await _init();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res['message']?.toString() ?? 'Gagal mendaftar'), backgroundColor: Colors.red),
+        SnackBar(content: Text(res['message']?.toString() ?? 'Gagal masuk'), backgroundColor: Colors.red),
       );
     }
+  }
+
+  Future<void> _changePassword() async {
+    final oldCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Ganti Password'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: oldCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Password lama', border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: newCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Password baru (min. 6)', border: OutlineInputBorder()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Simpan')),
+        ],
+      ),
+    );
+    if (ok != true) {
+      oldCtrl.dispose();
+      newCtrl.dispose();
+      return;
+    }
+    final res = await _api.changePassword(_deviceId, oldCtrl.text, newCtrl.text);
+    oldCtrl.dispose();
+    newCtrl.dispose();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res['message']?.toString() ?? (res['ok'] == true ? 'Berhasil' : 'Gagal')),
+        backgroundColor: res['ok'] == true ? const Color(0xFF16A34A) : Colors.red,
+      ),
+    );
+  }
+
+  /// Ambil lokasi GPS ASLI dari perangkat. Tidak bisa diketik/di-override manual
+  /// oleh siswa; deteksi mock dikirim ke server (ditolak bila lokasi palsu).
+  Future<Position> _getCurrentPosition() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      throw 'GPS perangkat mati. Aktifkan Lokasi/GPS lalu coba lagi.';
+    }
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) {
+      perm = await Geolocator.requestPermission();
+    }
+    if (perm == LocationPermission.denied ||
+        perm == LocationPermission.deniedForever) {
+      throw 'Izin lokasi ditolak. Aktifkan izin lokasi untuk aplikasi ini.';
+    }
+    return Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+    );
   }
 
   Future<void> _submitQr(String qr) async {
     if (_busy || qr.trim().isEmpty) return;
     setState(() => _busy = true);
     try {
+      final pos = await _getCurrentPosition();
       final res = await _api.submitAbsen(
         deviceId: _deviceId,
         qr: qr.trim(),
-        lat: double.tryParse(_latCtrl.text) ?? _schoolLat,
-        lng: double.tryParse(_lngCtrl.text) ?? _schoolLng,
+        lat: pos.latitude,
+        lng: pos.longitude,
+        accuracy: pos.accuracy,
+        mock: pos.isMocked,
       );
       final old = _scannerCtrl;
       _scannerCtrl = null;
@@ -209,7 +272,7 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Keluar dari Akun Siswa'),
-        content: const Text('Anda akan keluar dari sesi siswa saat ini dan kembali ke pemilihan identitas.'),
+        content: const Text('Anda akan keluar dari sesi siswa saat ini dan kembali ke halaman login.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
           FilledButton(
@@ -249,6 +312,12 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
         ),
         actions: [
           IconButton(tooltip: 'Muat ulang', icon: const Icon(Icons.refresh), onPressed: _init),
+          if (_student != null)
+            IconButton(
+              tooltip: 'Ganti Password',
+              icon: const Icon(Icons.key),
+              onPressed: _changePassword,
+            ),
           if (_student != null)
             IconButton(
               tooltip: 'Keluar',
@@ -300,41 +369,39 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
               children: [
                 const Icon(Icons.verified_user_outlined, size: 44, color: Color(0xFF0D3B8E)),
                 const SizedBox(height: 10),
-                const Text('Konfirmasi Identitas', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const Text('Login Siswa', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 6),
                 const Text(
-                  'Pilih kelas dan namamu. Perangkat ini akan ditautkan tanpa perlu login akun.',
+                  'Masuk dengan NISN dan password. Password awal = NISN kamu — segera ganti setelah masuk.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
                 ),
                 const SizedBox(height: 18),
-                DropdownButtonFormField<String>(
-                  initialValue: _selKelas,
-                  decoration: const InputDecoration(labelText: 'Kelas', border: OutlineInputBorder()),
-                  items: _kelasList.map((k) => DropdownMenuItem(value: k, child: Text(k))).toList(),
-                  onChanged: (v) async {
-                    setState(() => _selKelas = v);
-                    await _loadSiswa();
-                  },
+                TextField(
+                  controller: _nisCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'NISN',
+                    helperText: 'Nomor Induk Siswa Nasional',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _selSiswaId,
-                  decoration: const InputDecoration(labelText: 'Nama Siswa', border: OutlineInputBorder()),
-                  items: _siswaList
-                      .map((s) => DropdownMenuItem<String>(
-                            value: s['id'].toString(),
-                            child: Text('${s['absen_no']}. ${s['name']}'),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setState(() => _selSiswaId = v),
+                TextField(
+                  controller: _pwCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Password',
+                    border: OutlineInputBorder(),
+                  ),
+                  onSubmitted: (_) => _login(),
                 ),
                 const SizedBox(height: 18),
                 SizedBox(
                   height: 48,
                   child: FilledButton(
-                    onPressed: _selSiswaId == null ? null : _register,
-                    child: const Text('Ini Saya — Tautkan Perangkat'),
+                    onPressed: _login,
+                    child: const Text('Masuk'),
                   ),
                 ),
               ],
@@ -606,46 +673,25 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _latCtrl,
-                        decoration: const InputDecoration(labelText: 'Lat GPS', border: OutlineInputBorder(), isDense: true),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF3FB),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.my_location, size: 18, color: Color(0xFF0D3B8E)),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Lokasi GPS diambil otomatis dari perangkat saat kirim absensi. Pastikan GPS aktif & tidak memakai fake GPS.',
+                          style: TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _lngCtrl,
-                        decoration: const InputDecoration(labelText: 'Lng GPS', border: OutlineInputBorder(), isDense: true),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () {
-                          _latCtrl.text = _schoolLat.toString();
-                          _lngCtrl.text = _schoolLng.toString();
-                        },
-                        child: const Text('GPS: Di Sekolah', style: TextStyle(fontSize: 12)),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () {
-                          _latCtrl.text = (_schoolLat + 0.02).toStringAsFixed(4);
-                          _lngCtrl.text = (_schoolLng + 0.02).toStringAsFixed(4);
-                        },
-                        child: const Text('GPS: Di Luar Area', style: TextStyle(fontSize: 12)),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 FilledButton(

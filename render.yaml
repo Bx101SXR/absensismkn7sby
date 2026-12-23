@@ -13,6 +13,12 @@ services:
         generateValue: true
       - key: JWT_KEY
         generateValue: true
+      # C2: sandi admin awal. WAJIB diisi manual (jangan biarkan kosong di produksi).
+      # Jika kosong, server membuat sandi acak & mencetaknya sekali ke log.
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Supabase = sumber data permanen. WAJIB diisi agar data absensi tidak
+      # hilang saat container restart/redeploy (storage container bersifat sementara).
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_KEY

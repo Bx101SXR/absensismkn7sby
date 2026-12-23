@@ -15,6 +15,7 @@ const Map<String, List<String>> kStoreSchema = {
   'students': [
     'nis', 'name', 'kelas', 'jurusan', 'absen_no', 'wali_name', 'wali_phone',
     'guruwali_name', 'guruwali_phone', 'device_id', 'last_active_at', 'active',
+    'pw_hash',
   ],
   'settings': ['value'],
   'attendance': [
@@ -237,7 +238,12 @@ class MultiNodeStore {
   }
 
   static String makeHash(String table, Map<String, dynamic> row) {
-    final cols = ['id', ...kStoreSchema[table]!, 'deleted'];
+    // pw_hash DIKECUALIKAN dari hash integritas: kolom ini ditambahkan setelah
+    // data awal tersinkron, jadi memasukkannya akan membuat row_hash baris lama
+    // (yang di-hash tanpa pw_hash) tak cocok saat pull dari Supabase sehingga
+    // baris dianggap "rusak" dan dilewati. Mengecualikannya menjaga kecocokan
+    // dengan baris lama dan antar-versi. (pw_hash sendiri sudah berupa hash.)
+    final cols = ['id', ...kStoreSchema[table]!.where((c) => c != 'pw_hash'), 'deleted'];
     final payload = <String, dynamic>{};
     for (final k in cols) {
       final v = row[k];

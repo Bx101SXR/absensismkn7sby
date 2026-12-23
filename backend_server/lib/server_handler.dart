@@ -104,10 +104,12 @@ class SihadirHttpHandler {
       if (method == 'GET' && path == '/api/public/siswa') {
         final kelas = req.uri.queryParameters['kelas'] ?? '';
         final rows = await service.getUnregisteredStudents(kelas);
+        // H2: JANGAN bocorkan id internal maupun NIS siswa di endpoint publik.
+        // Cukup nama + nomor absen untuk ditampilkan di daftar pilihan.
         return _json(res, 200, {
           'ok': true,
           'siswa': rows
-              .map((r) => {'id': r['id'], 'name': r['name'], 'absen_no': r['absen_no']})
+              .map((r) => {'name': r['name'], 'absen_no': r['absen_no']})
               .toList(),
         });
       }
@@ -164,10 +166,30 @@ class SihadirHttpHandler {
       if (method == 'POST' && path == '/api/device/register') {
         final d = await _readJson(req);
         final r = await service.registerDevice(
-          d['device_id']?.toString() ?? '',
-          d['student_id']?.toString() ?? '',
+          deviceId: d['device_id']?.toString() ?? '',
+          kelas: d['kelas']?.toString() ?? '',
+          absenNo: d['absen_no']?.toString() ?? '',
+          nis: d['nis']?.toString() ?? '',
         );
         return _json(res, r.ok ? 200 : 409, {'ok': r.ok, 'message': r.message, 'student': r.data});
+      }
+      if (method == 'POST' && path == '/api/student/login') {
+        final d = await _readJson(req);
+        final r = await service.studentLogin(
+          deviceId: d['device_id']?.toString() ?? '',
+          nisn: d['nisn']?.toString() ?? '',
+          password: d['password']?.toString() ?? '',
+        );
+        return _json(res, r.ok ? 200 : 401, {'ok': r.ok, 'message': r.message, 'student': r.data});
+      }
+      if (method == 'POST' && path == '/api/student/password') {
+        final d = await _readJson(req);
+        final r = await service.studentChangePassword(
+          deviceId: d['device_id']?.toString() ?? '',
+          oldPassword: d['old_password']?.toString() ?? '',
+          newPassword: d['new_password']?.toString() ?? '',
+        );
+        return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message});
       }
       if (method == 'POST' && path == '/api/absen') {
         final d = await _readJson(req);
