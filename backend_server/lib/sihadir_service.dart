@@ -731,14 +731,40 @@ class SihadirService {
     );
   }
 
-  Future<ApiResult> registerDevice(String deviceId, String studentId) async {
+  /// H2: Pendaftaran perangkat kini WAJIB membuktikan identitas dengan NIS.
+  /// Siswa dipilih berdasarkan kelas + nomor absen, lalu NIS (rahasia milik
+  /// siswa, tidak diekspos endpoint publik) harus cocok. Ini mencegah orang lain
+  /// mengklaim identitas siswa yang belum sempat mendaftar.
+  Future<ApiResult> registerDevice({
+    required String deviceId,
+    required String kelas,
+    required String absenNo,
+    required String nis,
+  }) async {
     if (deviceId.length < 8) return ApiResult.fail('ID perangkat tidak valid');
+    final kls = kelas.trim();
+    final absen = absenNo.trim();
+    final nisInput = nis.trim();
+    if (kls.isEmpty || absen.isEmpty || nisInput.isEmpty) {
+      return ApiResult.fail('Kelas, nomor absen, dan NIS wajib diisi');
+    }
     if (await studentByDevice(deviceId) != null) {
       return ApiResult.fail('Perangkat ini sudah terdaftar atas nama siswa lain/Anda.');
     }
-    final s = await store.get('students', studentId);
-    if (s == null || s['deleted'] == 1 || s['active'] == '0') {
-      return ApiResult.fail('Data siswa tidak ditemukan');
+    // Cari berdasarkan NIS (unik & rahasia), lalu pastikan benar milik kelas +
+    // nomor absen yang dipilih. Pesan gagal dibuat seragam agar tidak dipakai
+    // untuk menebak NIS mana yang valid (anti-enumerasi).
+    final s = await store.one(
+      'students',
+      where: "nis = ? AND active != '0'",
+      params: [nisInput],
+    );
+    if (s == null ||
+        s['deleted'] == 1 ||
+        s['kelas'].toString().trim() != kls ||
+        s['absen_no'].toString().trim() != absen) {
+      await _logReject(s, deviceId, 'NIS/kelas/absen tidak cocok saat pendaftaran perangkat');
+      return ApiResult.fail('NIS tidak cocok dengan siswa/kelas yang dipilih.');
     }
     if ((s['device_id']?.toString() ?? '').isNotEmpty) {
       await _logReject(s, deviceId, 'Siswa sudah tertaut ke perangkat lain');
@@ -746,7 +772,7 @@ class SihadirService {
         'Siswa ini sudah terhubung ke perangkat lain. Minta admin mereset perangkat.',
       );
     }
-    await store.update('students', studentId, {'device_id': deviceId});
+    await store.update('students', s['id'] as String, {'device_id': deviceId});
     return ApiResult.success({'name': s['name'], 'kelas': s['kelas']});
   }
 

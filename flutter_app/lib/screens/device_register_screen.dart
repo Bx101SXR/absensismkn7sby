@@ -20,8 +20,9 @@ class _DeviceRegisterScreenState extends State<DeviceRegisterScreen> {
   List<Map<String, dynamic>> _kelasList = [];
   List<Map<String, dynamic>> _siswaList = [];
   String? _selectedKelas;
-  String? _selectedStudentId;
+  String? _selectedAbsenNo;
   String? _selectedStudentName;
+  final _nisController = TextEditingController();
 
   @override
   void initState() {
@@ -45,7 +46,7 @@ class _DeviceRegisterScreenState extends State<DeviceRegisterScreen> {
   Future<void> _loadSiswa(String kelas) async {
     setState(() {
       _siswaList = [];
-      _selectedStudentId = null;
+      _selectedAbsenNo = null;
       _selectedStudentName = null;
     });
     try {
@@ -65,8 +66,12 @@ class _DeviceRegisterScreenState extends State<DeviceRegisterScreen> {
       setState(() => _error = 'Masukkan ID perangkat');
       return;
     }
-    if (_selectedStudentId == null) {
-      setState(() => _error = 'Pilih siswa');
+    if (_selectedKelas == null || _selectedAbsenNo == null) {
+      setState(() => _error = 'Pilih kelas dan siswa');
+      return;
+    }
+    if (_nisController.text.trim().isEmpty) {
+      setState(() => _error = 'Masukkan NIS untuk verifikasi identitas');
       return;
     }
 
@@ -79,7 +84,9 @@ class _DeviceRegisterScreenState extends State<DeviceRegisterScreen> {
     try {
       final result = await _api.registerDevice(
         _deviceIdController.text.trim(),
-        _selectedStudentId!,
+        _selectedKelas!,
+        _selectedAbsenNo!,
+        _nisController.text.trim(),
       );
       if (mounted) {
         setState(() {
@@ -158,7 +165,7 @@ class _DeviceRegisterScreenState extends State<DeviceRegisterScreen> {
                 if (val != null) {
                   setState(() {
                     _selectedKelas = val;
-                    _selectedStudentId = null;
+                    _selectedAbsenNo = null;
                     _selectedStudentName = null;
                   });
                   _loadSiswa(val);
@@ -168,26 +175,37 @@ class _DeviceRegisterScreenState extends State<DeviceRegisterScreen> {
             const SizedBox(height: 16),
 
             DropdownButtonFormField<String>(
-              value: _selectedStudentId,
+              value: _selectedAbsenNo,
               decoration: const InputDecoration(
                 labelText: 'Pilih Siswa',
                 prefixIcon: Icon(Icons.person),
               ),
               items: _siswaList.map((s) {
                 return DropdownMenuItem(
-                  value: s['id'] as String?,
+                  value: s['absen_no'].toString(),
                   child: Text('${s['name']} (${s['absen_no']})'),
                 );
               }).toList(),
               onChanged: (val) {
                 if (val != null) {
-                  final s = _siswaList.firstWhere((x) => x['id'] == val);
+                  final s = _siswaList.firstWhere((x) => x['absen_no'].toString() == val);
                   setState(() {
-                    _selectedStudentId = val;
+                    _selectedAbsenNo = val;
                     _selectedStudentName = s['name'] as String?;
                   });
                 }
               },
+            ),
+            const SizedBox(height: 16),
+
+            TextField(
+              controller: _nisController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'NIS (Nomor Induk Siswa)',
+                hintText: 'Sesuai kartu pelajar / data sekolah',
+                prefixIcon: Icon(Icons.badge),
+              ),
             ),
             if (_error != null) ...[
               const SizedBox(height: 12),
@@ -244,6 +262,7 @@ class _DeviceRegisterScreenState extends State<DeviceRegisterScreen> {
   @override
   void dispose() {
     _deviceIdController.dispose();
+    _nisController.dispose();
     super.dispose();
   }
 }
