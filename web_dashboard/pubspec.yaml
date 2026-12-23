@@ -1,0 +1,25 @@
+name: sihadir_dashboard
+description: "SIHADIR Dashboard Web - Guru, BK, & Admin (Chrome / Edge)"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.6.0
+  qr_flutter: ^4.1.0
+  shared_preferences: ^2.5.5
+  printing: ^5.14.3
+  file_picker: ^8.1.7
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
