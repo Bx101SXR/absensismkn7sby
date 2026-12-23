@@ -358,6 +358,9 @@ class SihadirHttpHandler {
           'checkout_time': await service.getSetting('checkout_time'),
           'workdays': await service.getSetting('workdays'),
           'wa_provider': await service.getSetting('wa_provider'),
+          'wa_session_id': await service.getSetting('wa_session_id'),
+          'wa_session_name': await service.getSetting('wa_session_name'),
+          'wa_convia_phone_id': await service.getSetting('wa_convia_phone_id'),
           'wa_gateway_url': await service.getSetting('wa_gateway_url'),
           'wa_gateway_token': await service.getSetting('wa_gateway_token'),
           'supabase_url': await service.getSetting('supabase_url'),
@@ -378,6 +381,9 @@ class SihadirHttpHandler {
           checkoutTime: d['checkout_time']?.toString(),
           workdays: d['workdays']?.toString(),
           waProvider: d['wa_provider']?.toString(),
+          waSessionId: d['wa_session_id']?.toString(),
+          waSessionName: d['wa_session_name']?.toString(),
+          waConviaPhoneId: d['wa_convia_phone_id']?.toString(),
           waGatewayUrl: d['wa_gateway_url']?.toString(),
           waGatewayToken: d['wa_gateway_token']?.toString(),
           supabaseUrl: d['supabase_url']?.toString(),
@@ -396,6 +402,37 @@ class SihadirHttpHandler {
         if (u == null) return;
         final tok = await service.regenerateQrToken();
         return _json(res, 200, {'ok': true, 'qr_token': tok});
+      }
+
+      // ---------- OpenWA Session Management ----------
+      if (method == 'POST' && path == '/api/admin/openwa/session') {
+        final u = await _requireAuth(req, res, ['admin']);
+        if (u == null) return;
+        final d = await _readJson(req);
+        final name = d['name']?.toString() ?? 'sihadir';
+        final r = await service.openwaCreateSession(sessionName: name);
+        return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message, ...r.data});
+      }
+      if (method == 'POST' && path.startsWith('/api/admin/openwa/session/')) {
+        final u = await _requireAuth(req, res, ['admin']);
+        if (u == null) return;
+        final sessionId = path.substring('/api/admin/openwa/session/'.length);
+        if (method == 'POST' && path.endsWith('/start')) {
+          final r = await service.openwaStartSession(sessionId);
+          return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message, ...r.data});
+        }
+        return _json(res, 404, {'ok': false, 'message': 'Endpoint tidak ditemukan'});
+      }
+      if (method == 'GET' && path.startsWith('/api/admin/openwa/session/')) {
+        final u = await _requireAuth(req, res, ['admin']);
+        if (u == null) return;
+        final sessionId = path.substring('/api/admin/openwa/session/'.length);
+        if (path.endsWith('/qr')) {
+          final r = await service.openwaGetQr(sessionId);
+          return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message, ...r.data});
+        }
+        final r = await service.openwaStatus(sessionId);
+        return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message, ...r.data});
       }
       if (method == 'GET' && path == '/api/admin/db') {
         final u = await _requireAuth(req, res, ['admin']);

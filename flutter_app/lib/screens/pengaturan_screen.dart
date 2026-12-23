@@ -23,6 +23,9 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   final _radiusCtrl = TextEditingController();
   final _cutoffCtrl = TextEditingController();
   final _waProviderCtrl = TextEditingController();
+  final _waSessionIdCtrl = TextEditingController();
+  final _waSessionNameCtrl = TextEditingController();
+  final _waConviaPhoneIdCtrl = TextEditingController();
   final _waUrlCtrl = TextEditingController();
   final _waTokenCtrl = TextEditingController();
   final _supabaseUrlCtrl = TextEditingController();
@@ -46,6 +49,9 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
     _radiusCtrl.dispose();
     _cutoffCtrl.dispose();
     _waProviderCtrl.dispose();
+    _waSessionIdCtrl.dispose();
+    _waSessionNameCtrl.dispose();
+    _waConviaPhoneIdCtrl.dispose();
     _waUrlCtrl.dispose();
     _waTokenCtrl.dispose();
     _supabaseUrlCtrl.dispose();
@@ -65,6 +71,9 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
           _radiusCtrl.text = _setting!.radiusM;
           _cutoffCtrl.text = _setting!.cutoff;
           _waProviderCtrl.text = _setting!.waProvider;
+          _waSessionIdCtrl.text = _setting!.waSessionId;
+          _waSessionNameCtrl.text = _setting!.waSessionName;
+          _waConviaPhoneIdCtrl.text = _setting!.waConviaPhoneId;
           _waUrlCtrl.text = _setting!.waUrl;
           _waTokenCtrl.text = _setting!.waToken;
           _supabaseUrlCtrl.text = _setting!.supabaseUrl;
@@ -95,6 +104,9 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
         radiusM: _radiusCtrl.text.trim(),
         cutoff: _cutoffCtrl.text.trim(),
         waProvider: _waProviderCtrl.text.trim(),
+        waSessionId: _waSessionIdCtrl.text.trim(),
+        waSessionName: _waSessionNameCtrl.text.trim(),
+        waConviaPhoneId: _waConviaPhoneIdCtrl.text.trim(),
         waUrl: _waUrlCtrl.text.trim(),
         waToken: _waTokenCtrl.text.trim(),
         supabaseUrl: _supabaseUrlCtrl.text.trim(),
@@ -165,7 +177,13 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                   const SizedBox(height: 16),
                   _textField(_waProviderCtrl, 'Provider (baileys/openwa/convia)', Icons.chat),
                   const SizedBox(height: 12),
-                  _textField(_waUrlCtrl, 'URL Gateway', Icons.link),
+                  _textField(_waSessionIdCtrl, 'OpenWA Session ID', Icons.chat_bubble),
+                  const SizedBox(height: 12),
+                  _textField(_waSessionNameCtrl, 'OpenWA Session Name', Icons.chat_bubble_outline),
+                  const SizedBox(height: 12),
+                  _textField(_waConviaPhoneIdCtrl, 'Convia Phone Number ID', Icons.phone),
+                  const SizedBox(height: 12),
+                  _textField(_waUrlCtrl, 'URL Gateway (contoh: http://localhost:2785)', Icons.link),
                   const SizedBox(height: 12),
                   _textField(_waTokenCtrl, 'Token Gateway', Icons.vpn_key),
                   const SizedBox(height: 24),

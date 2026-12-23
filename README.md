@@ -86,3 +86,47 @@ Menjalankan pengujian end-to-end REST API (FR-01 s.d. FR-06, rotasi QR sekali pa
 - [Indeks Dokumentasi (`docs/README.md`)](docs/README.md)
 - [Paket Desain Sistem (`docs/paket_desain_sistem.md`)](docs/paket_desain_sistem.md)
 - [Slide Presentasi & Catatan Dosen (`docs/slide_presentasi_capstone.md`)](docs/slide_presentasi_capstone.md)
+
+---
+
+## WhatsApp Gateway (OpenWA)
+
+SIHADIR menggunakan **OpenWA** (https://github.com/rmyndharis/OpenWA) sebagai gateway WhatsApp self-hosted untuk notifikasi riil (absen masuk/pulang, reset kata sandi, alpa, izin) bukan simulasi. Kode gateway sudah disertakan di folder `openwa_gateway/`.
+
+### Menjalankan semua komponen (termasuk OpenWA)
+Windows:
+```
+run_all.bat
+```
+atau
+```
+.\run_all.ps1
+```
+
+Skrip akan:
+1. `npm install` + `npm run build` di `openwa_gateway/` (perti kali)
+2. Menyalakan OpenWA di `http://localhost:2785`
+3. Menyalakan Backend SIHADIR di `http://localhost:5000`
+4. Menyalakan Dashboard Web di `http://localhost:8080`
+5. Menyalakan Aplikasi Siswa (Windows)
+
+### Setup sesi OpenWA
+Setelah gateway nyala, buka di browser:
+- `http://localhost:2785` — dashboard OpenWA (buat API key)
+- Atau via SIHADIR: **Pengaturan** → isi `Provider: openwa`, `URL Gateway: http://localhost:2785`, `Session ID`, `Session Name`, dan `Token Gateway` (API key dari OpenWA).
+
+Di SIHADIR backend, endpoint admin OpenWA tersedia:
+- `POST /api/admin/openwa/session` — buat sesi baru
+- `POST /api/admin/openwa/session/{id}/start` — mulai sesi & tampilkan QR
+- `GET /api/admin/openwa/session/{id}/qr` — ambil kode QR (dipindai WhatsApp)
+- `GET /api/admin/openwa/session/{id}` — cek status koneksi
+
+Catatan: gunakan nomor WhatsApp khusus (bukan primer) untuk menghindari pemblokiran akun.
+
+### Alternatif: Convia
+Selain OpenWA, SIHADIR mendukung **Convia** (https://convia.id/) sebagai gateway WhatsApp alternatif. Pilih `Provider: convia` di **Pengaturan**, lalu isi:
+- `URL Gateway` — endpoint Convia (contoh: `https://api.convia.id/api/v1/public`)
+- `Token Gateway` — Bearer token Convia
+- `Convia Phone Number ID` — ID nomor telepon WhatsApp yang terdaftar di Convia
+
+Backend akan menyesuaikan format payload dan header otomatis menurut provider yang dipilih (`openwa`, `convia`, atau `wati`).

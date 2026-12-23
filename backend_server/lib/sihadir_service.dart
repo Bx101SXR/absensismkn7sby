@@ -12,8 +12,6 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'crypto_utils.dart';
-
-import 'crypto_utils.dart';
 import 'location_service.dart';
 import 'multi_node_store.dart';
 import 'supabase_client.dart';
@@ -45,9 +43,12 @@ class SihadirService {
     'checkout_time': '15:00',
     'workdays': '1,2,3,4,5,6',
     'school_name': 'SMKN 7 Surabaya',
-    'wa_provider': '',
-    'wa_gateway_url': '',
+    'wa_provider': 'openwa',
+    'wa_session_id': '',
+    'wa_session_name': 'sihadir',
+    'wa_gateway_url': 'http://localhost:2785',
     'wa_gateway_token': '',
+    'wa_convia_phone_id': '',
     'supabase_url': '',
     'supabase_key': '',
   };
@@ -375,13 +376,61 @@ class SihadirService {
   static Map<String, dynamic> buildWaPayload(String provider, String to, String message) {
     switch (provider.trim().toLowerCase()) {
       case 'baileys':
-      case 'openwa':
         return {'phone': to, 'message': message};
+      case 'openwa':
+        // OpenWA: chatId dengan format "nomor@c.us" dan field "text"
+        final chatId = to.contains('@') ? to : '$to@c.us';
+        return {'chatId': chatId, 'text': message};
       case 'convia':
-        return {'to': to, 'body': message};
+        // Convia: POST /api/messages, butuh whatsapp_phone_number_id
+        return {
+          'to': to,
+          'type': 'text',
+          'text': {'body': message},
+        };
+      case 'wati':
+        // Wati: POST /conversations/messages/text, target tanpa tanda plus
+        final clean = to.replaceAll(RegExp(r'[^\d]'), '');
+        return {'target': clean, 'text': message};
       default:
         return {'to': to, 'message': message};
     }
+  }
+
+  /// Susun URL lengkap pengiriman menurut provider.
+  String _waSendUrl(String baseUrl, String provider, String sessionId) {
+    final base = baseUrl.trim().replaceAll(RegExp(r'/$'), '');
+    final p = provider.trim().toLowerCase();
+    switch (p) {
+      case 'openwa':
+        if (sessionId.isNotEmpty) {
+          return '$base/api/sessions/$sessionId/messages/send-text';
+        }
+        return '$base/api/sessions/$sessionId/messages/send-text';
+      case 'convia':
+        return '$base/messages';
+      case 'wati':
+        return '$base/conversations/messages/text';
+      default:
+        return base;
+    }
+  }
+
+  /// Susun header autentikasi menurut provider.
+  Map<String, String> _waHeaders(String provider, String token) {
+    final p = provider.trim().toLowerCase();
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+    };
+    if (token.trim().isNotEmpty) {
+      if (p == 'openwa') {
+        headers['X-API-Key'] = token.trim();
+      } else {
+        // Convia & Wati pakai Authorization: Bearer
+        headers['Authorization'] = 'Bearer $token';
+      }
+    }
+    return headers;
   }
 
   Future<String> _sendWa(String to, String message) async {
@@ -391,14 +440,24 @@ class SihadirService {
     }
     final provider = await getSetting('wa_provider');
     final token = await getSetting('wa_gateway_token');
-    final payload = buildWaPayload(provider, to, message);
+    final sessionId = await getSetting('wa_session_id');
+    final conviaPhoneId = await getSetting('wa_convia_phone_id');
+    final p = provider.trim().toLowerCase();
+
+    final payload = buildWaPayload(p, to, message);
+
+    // Convia butuh whatsapp_phone_number_id di body
+    if (p == 'convia' && conviaPhoneId.trim().isNotEmpty) {
+      payload['whatsapp_phone_number_id'] = conviaPhoneId.trim();
+    }
+
+    final sendUrl = _waSendUrl(url, p, sessionId);
+    final headers = _waHeaders(p, token);
+
     final resp = await http
         .post(
-          Uri.parse(url.trim()),
-          headers: {
-            'Content-Type': 'application/json',
-            if (token.trim().isNotEmpty) 'Authorization': token.trim(),
-          },
+          Uri.parse(sendUrl),
+          headers: headers,
           body: jsonEncode(payload),
         )
         .timeout(const Duration(seconds: 5));
@@ -406,6 +465,111 @@ class SihadirService {
       return 'terkirim';
     }
     throw HttpException('HTTP ${resp.statusCode}');
+  }
+
+  // ---------------- OpenWA Session Management ----------------
+
+  /// Buat sesi baru di OpenWA gateway.
+  Future<ApiResult> openwaCreateSession({
+    required String sessionName,
+  }) async {
+    final url = await getSetting('wa_gateway_url');
+    if (url.trim().isEmpty) {
+      return ApiResult.fail('WA Gateway URL belum diisi');
+    }
+    final token = await getSetting('wa_gateway_token');
+    final uri = Uri.parse(url.trim());
+    final createUrl = '${uri.origin}/api/sessions';
+
+    final resp = await http
+        .post(
+          Uri.parse(createUrl),
+          headers: {
+            'Content-Type': 'application/json',
+            if (token.trim().isNotEmpty) 'X-API-Key': token.trim(),
+          },
+          body: jsonEncode({'name': sessionName}),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return ApiResult.success(
+        {'raw': resp.body},
+        'Sesi OpenWA berhasil dibuat',
+      );
+    }
+    return ApiResult.fail('Gagal membuat sesi OpenWA (HTTP ${resp.statusCode})');
+  }
+
+  /// Mulai sesi OpenWA (menampilkan QR code untuk dipindai).
+  Future<ApiResult> openwaStartSession(String sessionId) async {
+    final url = await getSetting('wa_gateway_url');
+    if (url.trim().isEmpty) {
+      return ApiResult.fail('WA Gateway URL belum diisi');
+    }
+    final token = await getSetting('wa_gateway_token');
+    final uri = Uri.parse(url.trim());
+    final startUrl = '${uri.origin}/api/sessions/$sessionId/start';
+
+    final resp = await http
+        .post(
+          Uri.parse(startUrl),
+          headers: {
+            if (token.trim().isNotEmpty) 'X-API-Key': token.trim(),
+          },
+        )
+        .timeout(const Duration(seconds: 10));
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return ApiResult.success({}, 'Sesi OpenWA dimulai');
+    }
+    return ApiResult.fail('Gagal memulai sesi OpenWA (HTTP ${resp.statusCode})');
+  }
+
+  /// Ambil QR code sesi OpenWA.
+  Future<ApiResult> openwaGetQr(String sessionId) async {
+    final url = await getSetting('wa_gateway_url');
+    if (url.trim().isEmpty) {
+      return ApiResult.fail('WA Gateway URL belum diisi');
+    }
+    final token = await getSetting('wa_gateway_token');
+    final uri = Uri.parse(url.trim());
+    final qrUrl = '${uri.origin}/sessions/$sessionId/qr';
+
+    final resp = await http
+        .get(
+          Uri.parse(qrUrl),
+          headers: {
+            if (token.trim().isNotEmpty) 'X-API-Key': token.trim(),
+          },
+        )
+        .timeout(const Duration(seconds: 10));
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return ApiResult.success({'raw': resp.body}, 'QR code tersedia');
+    }
+    return ApiResult.fail('Gagal mengambil QR code (HTTP ${resp.statusCode})');
+  }
+
+  /// Cek status koneksi sesi OpenWA.
+  Future<ApiResult> openwaStatus(String sessionId) async {
+    final url = await getSetting('wa_gateway_url');
+    if (url.trim().isEmpty) {
+      return ApiResult.fail('WA Gateway URL belum diisi');
+    }
+    final token = await getSetting('wa_gateway_token');
+    final uri = Uri.parse(url.trim());
+    final statusUrl = '${uri.origin}/sessions/$sessionId';
+
+    final resp = await http
+        .get(
+          Uri.parse(statusUrl),
+          headers: {
+            if (token.trim().isNotEmpty) 'X-API-Key': token.trim(),
+          },
+        )
+        .timeout(const Duration(seconds: 10));
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      return ApiResult.success({'raw': resp.body}, 'Status sesi tersedia');
+    }
+    return ApiResult.fail('Gagal memeriksa status (HTTP ${resp.statusCode})');
   }
 
   Future<void> flushNotifications() async {
@@ -1345,6 +1509,9 @@ class SihadirService {
     String? checkoutTime,
     String? workdays,
     String? waProvider,
+    String? waSessionId,
+    String? waSessionName,
+    String? waConviaPhoneId,
     String? waGatewayUrl,
     String? waGatewayToken,
     String? supabaseUrl,
@@ -1391,6 +1558,15 @@ class SihadirService {
     }
     if (waProvider != null) {
       await setSetting('wa_provider', waProvider.trim());
+    }
+    if (waSessionId != null) {
+      await setSetting('wa_session_id', waSessionId.trim());
+    }
+    if (waSessionName != null) {
+      await setSetting('wa_session_name', waSessionName.trim());
+    }
+    if (waConviaPhoneId != null) {
+      await setSetting('wa_convia_phone_id', waConviaPhoneId.trim());
     }
     if (waGatewayUrl != null) {
       await setSetting('wa_gateway_url', waGatewayUrl.trim());

@@ -5,6 +5,9 @@ class SchoolSetting {
   final String radiusM;
   final String cutoff;
   final String waProvider;
+  final String waSessionId;
+  final String waSessionName;
+  final String waConviaPhoneId;
   final String waUrl;
   final String waToken;
   final String supabaseUrl;
@@ -17,6 +20,9 @@ class SchoolSetting {
     required this.radiusM,
     required this.cutoff,
     required this.waProvider,
+    required this.waSessionId,
+    required this.waSessionName,
+    required this.waConviaPhoneId,
     required this.waUrl,
     required this.waToken,
     required this.supabaseUrl,
@@ -31,6 +37,9 @@ class SchoolSetting {
       radiusM: json['radius_m'] as String? ?? '',
       cutoff: json['cutoff'] as String? ?? '',
       waProvider: json['wa_provider'] as String? ?? '',
+      waSessionId: json['wa_session_id'] as String? ?? '',
+      waSessionName: json['wa_session_name'] as String? ?? '',
+      waConviaPhoneId: json['wa_convia_phone_id'] as String? ?? '',
       waUrl: json['wa_url'] as String? ?? '',
       waToken: json['wa_token'] as String? ?? '',
       supabaseUrl: json['supabase_url'] as String? ?? '',
@@ -46,6 +55,9 @@ class SchoolSetting {
       'radius_m': radiusM,
       'cutoff': cutoff,
       'wa_provider': waProvider,
+      'wa_session_id': waSessionId,
+      'wa_session_name': waSessionName,
+      'wa_convia_phone_id': waConviaPhoneId,
       'wa_url': waUrl,
       'wa_token': waToken,
       'supabase_url': supabaseUrl,
