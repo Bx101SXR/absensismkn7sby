@@ -1495,16 +1495,20 @@ class _PengaturanPageState extends State<_PengaturanPage> {
                     controller: _waUrlCtrl,
                     decoration: const InputDecoration(
                       labelText: 'WhatsApp Gateway URL',
-                      hintText: 'https://openwa.../api/sessions/default/messages/send-text',
+                      hintText: 'OpenWA: http://openwa:2785',
                       border: OutlineInputBorder(),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  TextField(controller: _waSessionIdCtrl, decoration: const InputDecoration(labelText: 'OpenWA Session ID', border: OutlineInputBorder())),
-                  const SizedBox(height: 10),
-                  TextField(controller: _waSessionNameCtrl, decoration: const InputDecoration(labelText: 'OpenWA Session Name', border: OutlineInputBorder())),
-                  const SizedBox(height: 10),
-                  TextField(controller: _waConviaPhoneIdCtrl, decoration: const InputDecoration(labelText: 'Convia Phone Number ID', border: OutlineInputBorder())),
+                  if (_waProvider == 'openwa') ...[
+                    const SizedBox(height: 10),
+                    TextField(controller: _waSessionIdCtrl, decoration: const InputDecoration(labelText: 'OpenWA Session ID (kosongkan = auto-deteksi)', border: OutlineInputBorder())),
+                    const SizedBox(height: 10),
+                    TextField(controller: _waSessionNameCtrl, decoration: const InputDecoration(labelText: 'OpenWA Session Name', border: OutlineInputBorder())),
+                  ],
+                  if (_waProvider == 'convia') ...[
+                    const SizedBox(height: 10),
+                    TextField(controller: _waConviaPhoneIdCtrl, decoration: const InputDecoration(labelText: 'Convia Phone Number ID', border: OutlineInputBorder())),
+                  ],
                   const SizedBox(height: 10),
                   TextField(
                     controller: _waTokenCtrl,
