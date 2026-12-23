@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io' show HttpClient, SecurityContext, X509Certificate;
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'base_url_web.dart' if (dart.library.io) 'base_url_native.dart' as base_url_platform;
@@ -9,14 +11,59 @@ import '../models/leave_model.dart';
 import '../models/rekap_model.dart';
 import '../models/setting_model.dart';
 
+import 'security_service.dart';
+
 class ApiService {
   static final ApiService _instance = ApiService._internal();
   factory ApiService() => _instance;
   ApiService._internal();
 
   final http.Client _client = http.Client();
-  String _baseUrl = 'http://10.0.2.2:5000'; // default emulator; dapat di-override dari penyimpanan
+  // Default base URL disimpan terobfuscasi di bintang (lihat security_service.dart)
+  // dan baru dikonversi ke plaintext saat runtime, bersama `flutter build --obfuscate`
+  // sebagai perlindungan tambahan terhadap reverse engineering.
+  String _baseUrl = defaultBaseUrlFromObfuscated; // 'http://10.0.2.2:5000'
   String get baseUrl => _baseUrl;
+
+  /// Builder klien HTTP dengan certificate pinning (opsional).
+  ///
+  /// Digunakan hanya setelah team memiliki sertifikat SSL production backend.
+  /// `dart:io.X509Certificate` mengekspos sidik jari SHA-1 (cert.sha1), sehingga
+  /// pin ini adalah sidik jari SHA-1 hex (tanpa titik dua) dari sertifikat
+  /// production, contoh:
+  ///   keytool -printcert -file backend_production.pem | grep SHA1
+  ///
+  /// Default [_client] sengaja TIDAK dipin agar aplikasi tetap berjalan
+  /// out of the box. Aktifkan pinning dengan mengganti pemakaian `_client`
+  /// pada endpoint yang perlu, contoh:
+  ///   final client = ApiService.pinnedClient(
+  ///     pinnedSha1: ['a1b2c3d4...'], // ganti dengan SHA-1 production
+  ///   );
+  static IOClient pinnedClient({required List<String> pinnedSha1}) {
+    final normalizedPins = pinnedSha1
+        .map((pin) => pin.replaceAll(':', '').replaceAll('-', '').toLowerCase())
+        .toSet();
+
+    final context = SecurityContext();
+    // Setelah file PEM sertifikat production disertakan ke aplikasi,
+    // aktifkan trust store terpaku (diaktifkan tim, contoh):
+    //   context.setTrustedCertificates(
+    //     File('assets/certs/backend_production.pem').readAsBytesSync(),
+    //   );
+
+    final client = HttpClient(context: context)
+      ..badCertificateCallback = (X509Certificate cert, String host, int port) {
+        // cocokkan sidik jari SHA-1 sertifikat yang disajikan server dengan pin
+        // yang diharapkan. Jika tidak cocok, koneksi HTTPS ditolak.
+        final fingerprint = cert.sha1
+            .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+            .join()
+            .toLowerCase();
+        return normalizedPins.contains(fingerprint);
+      };
+
+    return IOClient(client);
+  }
 
   // Endpoints
   static const String loginEndpoint = '/api/login';

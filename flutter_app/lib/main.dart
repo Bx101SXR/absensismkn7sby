@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:sihadir_mobile/screens/login_screen.dart';
 import 'package:sihadir_mobile/screens/absen_screen.dart';
@@ -11,8 +13,25 @@ import 'package:sihadir_mobile/screens/izin_ajukan_screen.dart';
 import 'package:sihadir_mobile/screens/izin_list_screen.dart';
 import 'package:sihadir_mobile/screens/riwayat_screen.dart';
 import 'package:sihadir_mobile/services/api_service.dart';
+import 'package:sihadir_mobile/services/security_service.dart';
 
-void main() {
+Future<void> main() async {
+  // Anti-reverse-engineering gate: build debug atau perangkat yang
+  // dikoreksi/tidak utuh tidak boleh menjalankan UI aplikasi.
+  try {
+    await SecurityService.assertReleaseMode();
+    final verdict = await SecurityService.assertDeviceIntegrity();
+    if (!verdict.ok) {
+      for (final reason in verdict.reasons) {
+        print('SIHADIR security: $reason');
+      }
+      exit(1); // kode keluar non-nol = pemeriksaan keamanan gagal
+    }
+  } catch (error) {
+    print('SIHADIR security gate gagal: $error');
+    exit(1); // kode keluar non-nol = pemeriksaan keamanan gagal
+  }
+
   runApp(const SihadirApp());
 }
 

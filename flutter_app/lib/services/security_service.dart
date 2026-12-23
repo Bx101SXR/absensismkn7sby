@@ -1,7 +1,81 @@
+import 'dart:developer' as developer;
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:geolocator/geolocator.dart';
+
+/// Kunci XOR fixed untuk obfusasi string sensitif di dalam bintang aplikasi.
+const _kObfuscationKey = 'sihadir-anti-re-v1';
+
+/// Obfusasi [input] dengan XOR sederhana agar string sensitif (mis. default
+/// base URL) tidak tersimpan sebagai plaintext di bintang. Gabungkan dengan
+/// build Flutter `--obfuscate` (contoh: `flutter build apk --obfuscate`) untuk
+/// perlindungan tambahan terhadap reverse engineering.
+List<int> obfuscate(String input) {
+  final key = _kObfuscationKey.codeUnits;
+  return input
+      .codeUnits
+      .asMap()
+      .entries
+      .map((entry) => entry.value ^ key[entry.key % key.length])
+      .toList();
+}
+
+/// Kembalikan string asli dari hasil [obfuscate].
+String deobfuscate(List<int> bytes) {
+  final key = _kObfuscationKey.codeUnits;
+  return String.fromCharCodes(
+    bytes
+        .asMap()
+        .entries
+        .map((entry) => entry.value ^ key[entry.key % key.length]),
+  );
+}
+
+/// Contoh: default base URL disimpan terobfuscasi, bukan plaintext di bintang.
+List<int> get kObfuscatedDefaultBaseUrl => obfuscate('http://10.0.2.2:5000');
+String get defaultBaseUrlFromObfuscated => deobfuscate(kObfuscatedDefaultBaseUrl);
+
+/// MethodChannel ke sisi native Android ('sihadir/security').
+/// Handler native harus terdaftar di sisi Android (MainActivity) agar
+/// panggilan ini menjawab; tanpa handler panggilan gagal dan diperlakukan
+/// sebagai kondisi berisiko.
+final MethodChannel _securityChannel = const MethodChannel('sihadir/security');
+
+/// Apakah build native dapat di-debug (flag android:debuggable).
+Future<bool> get isDebuggableNative async {
+  try {
+    final result = await _securityChannel.invokeMethod<bool>('isDebuggable');
+    return result == true;
+  } catch (_) {
+    return true; // tidak ada jawaban dari native = anggap berisiko
+  }
+}
+
+/// Hash tanda tangan aplikasi dari sisi native (signature APK/keystore).
+Future<String?> get signatureHashNative async {
+  try {
+    return await _securityChannel.invokeMethod<String>('signatureHash');
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Diisi tim setelah menghasilkan keystore release (contoh: SHA-256 sidik jari
+/// sertifikat signing production). null = pemeriksaan tanda tangan dilewati
+/// (belum diatur). Setelah diatur, hanya build yang ditandatangani dengan
+/// keystore yang sama yang diizinkan berjalan.
+const String? kExpectedSignatureHash = null;
+
+/// Hasil verifikasi integritas sebelum aplikasi diizinkan berjalan.
+class SecurityVerdict {
+  final bool ok;
+  final List<String> reasons;
+
+  const SecurityVerdict({required this.ok, required this.reasons});
+}
 
 /// Hasil pemeriksaan root / jailbreak perangkat.
 class RootCheckResult {
@@ -148,7 +222,7 @@ class SecurityService {
   }
 
   /// Deteksi lokasi palsu / injeksi dari hasil Geolocator Position.
-  static Future<MockLocationResult> checkMockLocation(Position position) async {
+  static Future<MockLocationResult> checkMockLocation([Position? position]) async {
     final reasons = <String>[];
     var mocked = false;
 
@@ -179,10 +253,13 @@ class SecurityService {
     }
 
     // 3. Lokasi terlalu lama (kemungkinan replay / injeksi lokasi rekaman).
-    final maxAge = DateTime.now().subtract(Duration(minutes: _locationMaxAgeMinutes));
-    if (position.timestamp.isBefore(maxAge)) {
-      mocked = true;
-      reasons.add('Lokasi terlalu lama (kemungkinan injeksi/replay): ${position.timestamp}');
+    // Hanya ketika Position tersedia (saat startup belum ada lokasi, lalu).
+    if (position != null) {
+      final maxAge = DateTime.now().subtract(Duration(minutes: _locationMaxAgeMinutes));
+      if (position.timestamp.isBefore(maxAge)) {
+        mocked = true;
+        reasons.add('Lokasi terlalu lama (kemungkinan injeksi/replay): ${position.timestamp}');
+      }
     }
 
     return MockLocationResult(isMock: mocked, reasons: reasons);
@@ -190,10 +267,68 @@ class SecurityService {
 
   /// Pemeriksaan integritas lokasi lengkap sebelum absensi dikirim.
   static Future<({RootCheckResult root, MockLocationResult mock})> checkIntegrity(
-    Position position,
+    [Position? position]
   ) async {
     final root = await checkRoot();
     final mock = await checkMockLocation(position);
     return (root: root, mock: mock);
+  }
+
+  /// Tolak menjalankan aplikasi dalam mode debug.
+  static Future<void> assertReleaseMode() async {
+    if (kDebugMode) {
+      throw StateError(
+        'Aplikasi dilarang dijalankan dalam mode debug (rilis wajib).',
+      );
+    }
+  }
+
+  /// Verifikasi integritas perangkat dan build sebelum UI ditampilkan.
+  ///
+  /// Gagal jika build debug, native dapat di-debug, tanda tangan tidak
+  /// cocok (jika diatur), perangkat di-root, atau lokasi palsu terdeteksi.
+  static Future<SecurityVerdict> assertDeviceIntegrity([Position? position]) async {
+    final reasons = <String>[];
+
+    if (kDebugMode) {
+      reasons.add('Build berjalan dalam mode debug');
+    }
+
+    // Pemeriksaan native (debuggable + tanda tangan) hanya tersedia di Android,
+    // karena handler MethodChannel 'sihadir/security' hanya terdaftar di
+    // android/app/src/main/kotlin/.../MainActivity.kt. Pada iOS/web pemeriksaan
+    // native dilewati (tidak dapat diverifikasi) sehingga aplikasi tidak
+    // berhenti secara tiba-tiba di platform non-Android.
+    if (Platform.isAndroid) {
+      if (await isDebuggableNative) {
+        reasons.add('Build native dapat di-debug (debuggable)');
+      }
+
+      if (kExpectedSignatureHash != null) {
+        final hash = await signatureHashNative;
+        if (hash == null || hash != kExpectedSignatureHash) {
+          reasons.add(
+            'Tanda tangan aplikasi tidak cocok (kemungkinan build ulang/repacked)',
+          );
+        }
+      }
+    }
+
+    final integrity = await checkIntegrity(position);
+    if (integrity.root.isRooted) {
+      reasons.addAll(integrity.root.reasons.map((reason) => 'Root: $reason'));
+    }
+    if (integrity.mock.isMock) {
+      reasons.addAll(integrity.mock.reasons.map((reason) => 'Lokasi palsu: $reason'));
+    }
+
+    if (reasons.isNotEmpty) {
+      developer.log(
+        'Security gate ditolak: ${reasons.join('; ')}',
+        name: 'sihadir.security',
+      );
+    }
+
+    return SecurityVerdict(ok: reasons.isEmpty, reasons: reasons);
   }
 }

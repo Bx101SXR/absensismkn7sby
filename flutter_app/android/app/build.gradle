@@ -42,11 +42,42 @@ android {
         versionName flutterVersionName
     }
 
+    signingConfigs {
+        // Konfigurasi signing rilis (produksi). Tim harus:
+        //   1. Generate keystore: keytool -genkey -v -keystore release-keystore.jks
+        //        -alias sihadir-release -keyalg RSA -keysize 2048 -validity 10000
+        //   2. Set env RELEASE_KEYSTORE_PASSWORD dan RELEASE_KEY_PASSWORD.
+        //   3. Letakkan release-keystore.jks di android/app/ (tidak di-commit ke git,
+        //        lihat .gitignore: *.jks / *.keystore).
+        // Jika keystore belum tersedia, build rilis fallback ke signingConfigs.debug
+        // agar build tetap berjalan untuk pengembangan (produksi WAJIB ganti ke release).
+        release {
+            storeFile file('release-keystore.jks')
+            storePassword System.env.RELEASE_KEYSTORE_PASSWORD ?: ''
+            keyAlias 'sihadir-release'
+            keyPassword System.env.RELEASE_KEY_PASSWORD ?: ''
+        }
+    }
+
     buildTypes {
         release {
+            def releaseKeystore = file('release-keystore.jks')
+            if (releaseKeystore.exists()) {
+                signingConfig signingConfigs.release
+            } else {
+                signingConfig signingConfigs.debug
+            }
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            buildConfigField "boolean", "ENABLE_NATIVE_ANTITAMPER", "true"
+        }
+        debug {
             signingConfig signingConfigs.debug
             minifyEnabled false
+            shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            buildConfigField "boolean", "ENABLE_NATIVE_ANTITAMPER", "false"
         }
     }
 }
