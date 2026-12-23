@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sihadir_backend/crypto_utils.dart';
+import 'package:sihadir_backend/location_service.dart';
 import 'package:sihadir_backend/multi_node_store.dart';
 import 'package:sihadir_backend/server_handler.dart';
 import 'package:sihadir_backend/sihadir_service.dart';
@@ -350,5 +351,57 @@ void main() {
     await service.addHoliday('2026-12-31', 'Tahun Baru');
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(remoteDb['holidays']?.values.any((h) => h['name'] == 'Tahun Baru'), isTrue);
+  });
+
+  test('WhatsApp OpenWA integration: chatId formatting, URL resolution, X-API-Key & send', () async {
+    expect(SihadirService.formatOpenWaChatId('08123456789'), '628123456789@c.us');
+    expect(SihadirService.formatOpenWaChatId('+62 812-3456-789'), '628123456789@c.us');
+    expect(SihadirService.formatOpenWaChatId('628123456789@c.us'), '628123456789@c.us');
+    expect(
+      SihadirService.resolveWaUrl('openwa', 'https://openwa.example.com/'),
+      'https://openwa.example.com/api/sessions/default/messages/send-text',
+    );
+
+    Map<String, dynamic>? receivedBody;
+    String? receivedApiKey;
+    String? receivedPath;
+    final mockWa = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    mockWa.listen((req) async {
+      receivedPath = req.uri.path;
+      receivedApiKey = req.headers.value('x-api-key');
+      final raw = await utf8.decoder.bind(req).join();
+      receivedBody = jsonDecode(raw) as Map<String, dynamic>;
+      req.response.statusCode = 200;
+      await req.response.close();
+    });
+
+    try {
+      service.nowOverride = DateTime(2026, 12, 23, 7, 15);
+      await service.setSetting('wa_provider', 'openwa');
+      await service.setSetting('wa_gateway_url', 'http://127.0.0.1:${mockWa.port}');
+      await service.setSetting('wa_gateway_token', 'owa_k1_test_secret');
+
+      final stuList = await service.store.query('students');
+      final stu = stuList[1];
+      await service.registerDevice('dev_wa_test_openwa', stu['id'].toString());
+      final absenRes = await service.submitAbsen(
+        deviceId: 'dev_wa_test_openwa',
+        qr: await service.ensureQrToken(),
+        geo: const GeoFix(lat: -7.2575, lng: 112.7521, accuracy: 10.0),
+      );
+      expect(absenRes.ok, isTrue);
+      await service.flushNotifications();
+
+      expect(receivedPath, '/api/sessions/default/messages/send-text');
+      expect(receivedApiKey, 'owa_k1_test_secret');
+      expect(receivedBody?['chatId'], endsWith('@c.us'));
+      expect(receivedBody?['text'], isNotEmpty);
+    } finally {
+      service.nowOverride = null;
+      await service.setSetting('wa_provider', '');
+      await service.setSetting('wa_gateway_url', '');
+      await service.setSetting('wa_gateway_token', '');
+      await mockWa.close(force: true);
+    }
   });
 }
