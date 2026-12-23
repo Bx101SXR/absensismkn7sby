@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:sihadir_mobile/services/api_service.dart';
+import 'package:sihadir_mobile/services/security_service.dart';
 import 'package:sihadir_mobile/models/user.dart';
 
 class AbsenScreen extends StatefulWidget {
@@ -26,6 +27,9 @@ class _AbsenScreenState extends State<AbsenScreen> {
   SchoolConfig? _config;
   Position? _currentPosition;
   bool _locationLoading = false;
+  RootCheckResult? _rootResult;
+  MockLocationResult? _mockResult;
+  bool _securityChecking = false;
 
   @override
   void initState() {
@@ -156,6 +160,22 @@ class _AbsenScreenState extends State<AbsenScreen> {
       if (_currentPosition == null) return;
     }
 
+    // Pemeriksaan keamanan lokasi dan perangkat sebelum absensi dikirim.
+    setState(() => _securityChecking = true);
+    final integrity = await SecurityService.checkIntegrity(_currentPosition!);
+    if (mounted) {
+      setState(() {
+        _rootResult = integrity.root;
+        _mockResult = integrity.mock;
+        _securityChecking = false;
+      });
+    }
+    if (integrity.mock.isMock) {
+      setState(() => _error =
+          'Lokasi tidak dapat dipercaya: ${integrity.mock.reasons.join("; ")}. Gunakan GPS asli dan coba lagi.');
+      return;
+    }
+
     setState(() {
       _loading = true;
       _error = null;
@@ -169,6 +189,9 @@ class _AbsenScreenState extends State<AbsenScreen> {
         lat: _currentPosition!.latitude,
         lng: _currentPosition!.longitude,
         accuracy: _currentPosition!.accuracy,
+        rootDetected: _rootResult?.isRooted ?? false,
+        mockLocation: false,
+        locationInjected: false,
       );
 
       final attendance = AttendanceResult.fromJson(result);
@@ -179,6 +202,10 @@ class _AbsenScreenState extends State<AbsenScreen> {
             _message = attendance.message ?? 'Absensi berhasil';
             _messageIsError = false;
             _qrController.clear();
+            if (_rootResult?.isRooted == true) {
+              _message =
+                  '$_message\nPeringatan keamanan: perangkat terdeteksi di-root. Pemberitahuan telah dikirim ke orang tua, BK, dan guru.';
+            }
           } else {
             _message = attendance.message ?? 'Absensi ditolak';
             _messageIsError = true;
@@ -296,6 +323,65 @@ class _AbsenScreenState extends State<AbsenScreen> {
                   ),
               ],
             ),
+            if (_securityChecking)
+              const SizedBox(
+                height: 40,
+                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+              )
+            else if (_rootResult != null || _mockResult != null)
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: (_rootResult?.isRooted == true || _mockResult?.isMock == true)
+                      ? Colors.orange.shade50
+                      : Colors.green.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: (_rootResult?.isRooted == true || _mockResult?.isMock == true)
+                        ? Colors.orange.shade200
+                        : Colors.green.shade200,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          (_rootResult?.isRooted == true || _mockResult?.isMock == true)
+                              ? Icons.warning
+                              : Icons.security,
+                          color: (_rootResult?.isRooted == true || _mockResult?.isMock == true)
+                              ? Colors.orange
+                              : Colors.green,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Status keamanan: ${(_rootResult?.isRooted == true || _mockResult?.isMock == true) ? 'Perhatian' : 'Aman'}',
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    if (_rootResult != null && _rootResult!.isRooted) ...[
+                      Text(
+                        'Perangkat di-root: ${_rootResult!.reasons.join("; ")}',
+                        style: const TextStyle(fontSize: 12, color: Colors.orange),
+                      ),
+                      const SizedBox(height: 4),
+                    ],
+                    if (_mockResult != null && _mockResult!.isMock) ...[
+                      Text(
+                        'Lokasi mencurigai: ${_mockResult!.reasons.join("; ")}',
+                        style: const TextStyle(fontSize: 12, color: Colors.orange),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             if (_error != null) ...[
               const SizedBox(height: 12),
               Container(
