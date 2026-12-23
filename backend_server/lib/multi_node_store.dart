@@ -279,8 +279,8 @@ class MultiNodeStore {
   }
 
   Future<void> push(String srcNode, String table, List<Map<String, dynamic>> rows) async {
-    for (final n in kStoreNodes) {
-      if (n == srcNode || !isAlive(n)) continue;
+    final targets = kStoreNodes.where((n) => n != srcNode && isAlive(n));
+    await Future.wait(targets.map((n) async {
       final db = await _conn(n);
       for (final r in rows) {
         await _upsert(n, table, r);
@@ -290,7 +290,7 @@ class MultiNodeStore {
           await _upsert(n, table, r);
         }
       }
-    }
+    }));
   }
 
   Map<String, dynamic> _decryptRow(String table, Map<String, dynamic> raw) {
