@@ -70,12 +70,12 @@ class SihadirService {
   SihadirService({
     required this.store,
     required this.crypto,
-    this.demoMode = true,
+    this.demoMode = false,
   });
 
   static Future<SihadirService> openAt(
     String baseDir, {
-    bool demoMode = true,
+    bool demoMode = false,
     bool autoSyncSupabase = true,
   }) async {
     final crypto = await CryptoUtils.init(baseDir);
@@ -179,6 +179,49 @@ class SihadirService {
     }
     await ensureQrToken();
 
+    Future<void> addUser(
+      String username,
+      String pw,
+      String role,
+      String name, {
+      String? jurusan,
+      String? studentId,
+    }) async {
+      await store.put('users', {
+        'username': username,
+        'pw_hash': CryptoUtils.hashPassword(pw),
+        'role': role,
+        'name': name,
+        'jurusan': jurusan,
+        'phone': '6281200000',
+        'student_id': studentId,
+        'active': '1',
+      });
+    }
+
+    // C2: Di PRODUKSI akun admin awal TIDAK lagi memakai sandi hardcoded yang
+    // mudah ditebak. Ambil dari env ADMIN_PASSWORD; bila kosong, buat sandi acak
+    // kuat dan cetak SATU KALI ke log agar pengelola bisa login lalu menggantinya.
+    // Di mode demo, sandi demo 'admin123' tetap dipakai untuk kemudahan pengujian.
+    final envAdminPw = (Platform.environment['ADMIN_PASSWORD'] ?? '').trim();
+    final usingRandomAdminPw = envAdminPw.isEmpty && !demoMode;
+    final adminPw = envAdminPw.isNotEmpty
+        ? envAdminPw
+        : (demoMode ? 'admin123' : _generateStrongPassword());
+    await addUser('admin', adminPw, 'admin', 'Administrator');
+    if (usingRandomAdminPw) {
+      stderr.writeln(
+        '[SIHADIR] Akun admin awal dibuat (ADMIN_PASSWORD tidak di-set).\n'
+        '          username: admin\n'
+        '          password: $adminPw\n'
+        '          >>> SEGERA ganti sandi ini setelah login pertama. <<<',
+      );
+    }
+
+    // Data & akun DEMO (guru/bk/wali + kelas + siswa contoh) hanya untuk mode demo.
+    // Di produksi (demoMode=false) tidak ada kredensial yang bisa ditebak.
+    if (!demoMode) return;
+
     const kelasData = [
       ('X RPL 1', 'RPL'),
       ('XI RPL 1', 'RPL'),
@@ -217,31 +260,15 @@ class SihadirService {
       }
     }
 
-    Future<void> addUser(
-      String username,
-      String pw,
-      String role,
-      String name, {
-      String? jurusan,
-      String? studentId,
-    }) async {
-      await store.put('users', {
-        'username': username,
-        'pw_hash': CryptoUtils.hashPassword(pw),
-        'role': role,
-        'name': name,
-        'jurusan': jurusan,
-        'phone': '6281200000',
-        'student_id': studentId,
-        'active': '1',
-      });
-    }
-
-    await addUser('admin', 'admin123', 'admin', 'Administrator');
     await addUser('guru_rpl', 'guru123', 'guru', 'Guru RPL', jurusan: 'RPL');
     await addUser('guru_tkj', 'guru123', 'guru', 'Guru TKJ', jurusan: 'TKJ');
     await addUser('bk', 'bk12345', 'bk', 'Guru BK');
     await addUser('wali', 'wali123', 'wali', 'Wali Ahmad', studentId: studentIds.first);
+  }
+
+  /// Sandi acak kuat (±22 karakter base64url, ~128 bit) untuk admin awal.
+  static String _generateStrongPassword() {
+    return base64Url.encode(CryptoUtils.randomBytes(16)).replaceAll('=', '');
   }
 
   // ---------------- Device ID ----------------

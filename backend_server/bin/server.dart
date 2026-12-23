@@ -6,7 +6,14 @@ import 'package:sihadir_backend/sihadir_service.dart';
 Future<void> main() async {
   final port = int.tryParse(Platform.environment['PORT'] ?? '5000') ?? 5000;
   final dataDir = Platform.environment['SIHADIR_DATA'] ?? p.join(Directory.current.path, 'sihadir_data');
-  final service = await SihadirService.openAt(dataDir, demoMode: true);
+  // C1: Mode demo HANYA aktif bila SIHADIR_DEMO=true. Default (produksi) = false,
+  // sehingga kode reset TIDAK pernah dikembalikan di response HTTP dan akun demo
+  // tidak ikut di-seed. Jangan set SIHADIR_DEMO di lingkungan produksi.
+  final demoMode = (Platform.environment['SIHADIR_DEMO'] ?? '').trim().toLowerCase() == 'true';
+  final service = await SihadirService.openAt(dataDir, demoMode: demoMode);
+  if (demoMode) {
+    print('[SIHADIR] PERINGATAN: MODE DEMO aktif — jangan gunakan di produksi.');
+  }
   final handler = SihadirHttpHandler(service);
 
   final certPath = Platform.environment['SSL_CERT'];
