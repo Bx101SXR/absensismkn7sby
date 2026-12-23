@@ -15,3 +15,10 @@
 # Jangan simpan nama file sumber dan nomor baris: membantunya reverse engineering
 # melalui stack trace. Hanya simpan anotasi yang diperlukan runtime.
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault
+
+# JNI / native library (libsihadir-security.so): export simbol metode native
+# jangan di-obfuscasi agar pemanggilan JNI dari MainActivity tetap aktif dan
+# simbol native tidak hilang saat R8 menyusutkan APK rilis.
+-keepclasseswithmembers class com.example.sihadir_mobile.MainActivity {
+    native <methods>;
+}

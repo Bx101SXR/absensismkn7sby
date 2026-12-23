@@ -4,8 +4,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'base_url_web.dart' if (dart.library.io) 'base_url_native.dart' as base_url_platform;
-
 import '../models/user.dart';
 import '../models/leave_model.dart';
 import '../models/rekap_model.dart';
@@ -22,7 +20,7 @@ class ApiService {
   // Default base URL disimpan terobfuscasi di bintang (lihat security_service.dart)
   // dan baru dikonversi ke plaintext saat runtime, bersama `flutter build --obfuscate`
   // sebagai perlindungan tambahan terhadap reverse engineering.
-  String _baseUrl = defaultBaseUrlFromObfuscated; // 'http://10.0.2.2:5000'
+  String _baseUrl = SecurityService.defaultBaseUrl;
   String get baseUrl => _baseUrl;
 
   /// Builder klien HTTP dengan certificate pinning (opsional).
@@ -66,14 +64,16 @@ class ApiService {
   }
 
   // Endpoints
-  static const String loginEndpoint = '/api/login';
-  static const String meEndpoint = '/api/me';
-  static const String absenEndpoint = '/api/absen';
+  // Endpoint sensitif disimpan terobfuscasi di SecurityService dan didekripsi
+  // saat getter diakses pada runtime (bukan plaintext di bintang).
+  static String get loginEndpoint => SecurityService.loginEndpoint;
+  static String get meEndpoint => SecurityService.meEndpoint;
+  static String get absenEndpoint => SecurityService.absenEndpoint;
   static const String configEndpoint = '/api/config';
   static const String kelasEndpoint = '/api/public/kelas';
   static const String siswaEndpoint = '/api/public/siswa';
-  static const String deviceStatusEndpoint = '/api/device/status';
-  static const String deviceRegisterEndpoint = '/api/device/register';
+  static String get deviceStatusEndpoint => SecurityService.deviceStatusEndpoint;
+  static String get deviceRegisterEndpoint => SecurityService.deviceRegisterEndpoint;
   static const String riwayatEndpoint = '/api/riwayat';
   static const String resetRequestEndpoint = '/api/reset/request';
   static const String resetConfirmEndpoint = '/api/reset/confirm';
@@ -151,7 +151,7 @@ class ApiService {
     if (saved != null && saved.isNotEmpty) {
       _baseUrl = saved;
     } else {
-      _baseUrl = await base_url_platform.defaultBaseUrl();
+      _baseUrl = SecurityService.defaultBaseUrl;
     }
   }
 

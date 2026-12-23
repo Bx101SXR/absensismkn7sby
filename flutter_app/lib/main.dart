@@ -16,20 +16,23 @@ import 'package:sihadir_mobile/services/api_service.dart';
 import 'package:sihadir_mobile/services/security_service.dart';
 
 Future<void> main() async {
-  // Anti-reverse-engineering gate: build debug atau perangkat yang
-  // dikoreksi/tidak utuh tidak boleh menjalankan UI aplikasi.
-  try {
-    await SecurityService.assertReleaseMode();
-    final verdict = await SecurityService.assertDeviceIntegrity();
-    if (!verdict.ok) {
-      for (final reason in verdict.reasons) {
-        print('SIHADIR security: $reason');
+  // Anti-reverse-engineering gate (hanya Android): build debug atau perangkat
+  // yang dikoreksi/tidak utuh tidak boleh menjalankan UI aplikasi.
+  // iOS/web dilewati agar debug build di platform non-Android tetap berjalan.
+  if (Platform.isAndroid) {
+    try {
+      await SecurityService.assertReleaseMode();
+      final verdict = await SecurityService.assertDeviceIntegrity();
+      if (!verdict.ok) {
+        for (final reason in verdict.reasons) {
+          print('SIHADIR security: $reason');
+        }
+        exit(1); // kode keluar non-nol = pemeriksaan keamanan gagal
       }
+    } catch (error) {
+      print('SIHADIR security gate gagal: $error');
       exit(1); // kode keluar non-nol = pemeriksaan keamanan gagal
     }
-  } catch (error) {
-    print('SIHADIR security gate gagal: $error');
-    exit(1); // kode keluar non-nol = pemeriksaan keamanan gagal
   }
 
   runApp(const SihadirApp());

@@ -34,6 +34,20 @@ android {
         main.java.srcDirs += 'src/main/kotlin'
     }
 
+    // Native anti-tamper library (libsihadir-security.so) via CMake.
+    ndk {
+        // ABI yang didukung. x86 32-bit dihindari: sebagian besar perangkat
+        // Android modern 64-bit, dan menghapus x86 menyusutkan permukaan
+        // simbol native yang tersedia bagi reverse engineering.
+        abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/jni/CMakeLists.txt'
+        }
+    }
+
     defaultConfig {
         applicationId 'com.example.sihadir_mobile'
         minSdk 21
