@@ -58,6 +58,8 @@ class SihadirService {
   final bool demoMode;
 
   final Map<String, List<int>> _loginFailures = {};
+  // Anti brute-force login siswa (password default = NISN relatif mudah ditebak).
+  final Map<String, List<int>> _studentLoginFailures = {};
   final Map<String, List<int>> _resetFailures = {};
   final Map<String, String> _settingsCache = {};
   final Map<String, String> _openWaSessionCache = {};
@@ -760,14 +762,40 @@ class SihadirService {
     );
   }
 
-  Future<ApiResult> registerDevice(String deviceId, String studentId) async {
+  /// H2: Pendaftaran perangkat kini WAJIB membuktikan identitas dengan NIS.
+  /// Siswa dipilih berdasarkan kelas + nomor absen, lalu NIS (rahasia milik
+  /// siswa, tidak diekspos endpoint publik) harus cocok. Ini mencegah orang lain
+  /// mengklaim identitas siswa yang belum sempat mendaftar.
+  Future<ApiResult> registerDevice({
+    required String deviceId,
+    required String kelas,
+    required String absenNo,
+    required String nis,
+  }) async {
     if (deviceId.length < 8) return ApiResult.fail('ID perangkat tidak valid');
+    final kls = kelas.trim();
+    final absen = absenNo.trim();
+    final nisInput = nis.trim();
+    if (kls.isEmpty || absen.isEmpty || nisInput.isEmpty) {
+      return ApiResult.fail('Kelas, nomor absen, dan NIS wajib diisi');
+    }
     if (await studentByDevice(deviceId) != null) {
       return ApiResult.fail('Perangkat ini sudah terdaftar atas nama siswa lain/Anda.');
     }
-    final s = await store.get('students', studentId);
-    if (s == null || s['deleted'] == 1 || s['active'] == '0') {
-      return ApiResult.fail('Data siswa tidak ditemukan');
+    // Cari berdasarkan NIS (unik & rahasia), lalu pastikan benar milik kelas +
+    // nomor absen yang dipilih. Pesan gagal dibuat seragam agar tidak dipakai
+    // untuk menebak NIS mana yang valid (anti-enumerasi).
+    final s = await store.one(
+      'students',
+      where: "nis = ? AND active != '0'",
+      params: [nisInput],
+    );
+    if (s == null ||
+        s['deleted'] == 1 ||
+        s['kelas'].toString().trim() != kls ||
+        s['absen_no'].toString().trim() != absen) {
+      await _logReject(s, deviceId, 'NIS/kelas/absen tidak cocok saat pendaftaran perangkat');
+      return ApiResult.fail('NIS tidak cocok dengan siswa/kelas yang dipilih.');
     }
     if ((s['device_id']?.toString() ?? '').isNotEmpty) {
       await _logReject(s, deviceId, 'Siswa sudah tertaut ke perangkat lain');
@@ -775,8 +803,115 @@ class SihadirService {
         'Siswa ini sudah terhubung ke perangkat lain. Minta admin mereset perangkat.',
       );
     }
-    await store.update('students', studentId, {'device_id': deviceId});
+    await store.update('students', s['id'] as String, {'device_id': deviceId});
     return ApiResult.success({'name': s['name'], 'kelas': s['kelas']});
+  }
+
+  /// Login siswa dengan NISN (kolom `nis`) + password.
+  /// Password awal (bila `pw_hash` masih kosong) = NISN siswa; siswa dapat
+  /// menggantinya lewat [studentChangePassword]. Pada login sukses, perangkat
+  /// ditautkan ke siswa (device_id) sehingga alur absen tetap sama.
+  Future<ApiResult> studentLogin({
+    required String deviceId,
+    required String nisn,
+    required String password,
+  }) async {
+    if (deviceId.length < 8) return ApiResult.fail('ID perangkat tidak valid');
+    final id = nisn.trim();
+    final pw = password; // password tidak di-trim
+    if (id.isEmpty || pw.isEmpty) {
+      return ApiResult.fail('NISN dan password wajib diisi');
+    }
+
+    // Rate limit per NISN: maksimal 5 gagal per 10 menit.
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final tries =
+        (_studentLoginFailures[id] ?? []).where((t) => t > nowSec - 600).toList();
+    if (tries.length >= 5) {
+      return ApiResult.fail('Terlalu banyak percobaan. Coba lagi 10 menit lagi.');
+    }
+
+    final s = await store.one(
+      'students',
+      where: "nis = ? AND active != '0'",
+      params: [id],
+    );
+    // Verifikasi password. Pesan gagal dibuat seragam (anti-enumerasi) agar
+    // tidak bisa dipakai menebak NISN mana yang terdaftar.
+    var ok = false;
+    final stored = s?['pw_hash']?.toString();
+    if (s != null && s['deleted'] != 1) {
+      if (stored == null || stored.isEmpty) {
+        ok = pw == id; // belum pernah set password → default = NISN
+      } else {
+        ok = CryptoUtils.verifyPassword(pw, stored);
+      }
+    }
+    if (!ok) {
+      _studentLoginFailures[id] = [...tries, nowSec];
+      return ApiResult.fail('NISN atau password salah');
+    }
+    _studentLoginFailures.remove(id);
+
+    // Cegah satu perangkat dipakai berpindah-pindah siswa (anti-proxy absen).
+    final devOwner = await studentByDevice(deviceId);
+    if (devOwner != null && devOwner['id'] != s!['id']) {
+      return ApiResult.fail(
+        'Perangkat ini sedang tertaut ke siswa lain. Minta admin mereset perangkat.',
+      );
+    }
+
+    final changes = <String, dynamic>{
+      'device_id': deviceId,
+      'last_active_at': DateTime.now().toIso8601String(),
+    };
+    // Simpan hash dari password default agar login berikutnya konsisten.
+    if (stored == null || stored.isEmpty) {
+      changes['pw_hash'] = CryptoUtils.hashPassword(id);
+    }
+    await store.update('students', s!['id'] as String, changes);
+
+    final tok = crypto.jwtEncode({'sub': s['id'], 'role': 'siswa'});
+    return ApiResult.success({
+      'name': s['name'],
+      'kelas': s['kelas'],
+      'token': tok,
+      // Sinyal ke app: siswa masih memakai password default (NISN).
+      'must_change': stored == null || stored.isEmpty,
+    });
+  }
+
+  /// Ganti password siswa. Identitas diambil dari perangkat yang sedang login.
+  Future<ApiResult> studentChangePassword({
+    required String deviceId,
+    required String oldPassword,
+    required String newPassword,
+  }) async {
+    final s = await studentByDevice(deviceId);
+    if (s == null) {
+      return ApiResult.fail('Sesi tidak ditemukan. Silakan login dulu.');
+    }
+    final np = newPassword;
+    if (np.length < 6) {
+      return ApiResult.fail('Password baru minimal 6 karakter');
+    }
+    final nis = s['nis']?.toString() ?? '';
+    if (np == nis) {
+      return ApiResult.fail('Password baru tidak boleh sama dengan NISN');
+    }
+
+    final stored = s['pw_hash']?.toString();
+    final okOld = (stored == null || stored.isEmpty)
+        ? oldPassword == nis
+        : CryptoUtils.verifyPassword(oldPassword, stored);
+    if (!okOld) {
+      return ApiResult.fail('Password lama salah');
+    }
+
+    await store.update('students', s['id'] as String, {
+      'pw_hash': CryptoUtils.hashPassword(np),
+    });
+    return ApiResult.success({'message': 'Password berhasil diganti'});
   }
 
   Future<void> _logReject(

@@ -251,11 +251,21 @@ class ApiService {
     return _handleResponse(response);
   }
 
-  Future<Map<String, dynamic>> registerDevice(String deviceId, String studentId) async {
+  Future<Map<String, dynamic>> registerDevice(
+    String deviceId,
+    String kelas,
+    String absenNo,
+    String nis,
+  ) async {
     final response = await _client.post(
       Uri.parse('$_baseUrl$deviceRegisterEndpoint'),
       headers: _headers(),
-      body: jsonEncode({'device_id': deviceId, 'student_id': studentId}),
+      body: jsonEncode({
+        'device_id': deviceId,
+        'kelas': kelas,
+        'absen_no': absenNo,
+        'nis': nis,
+      }),
     );
     return _handleResponse(response);
   }

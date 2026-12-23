@@ -44,14 +44,21 @@ void main() {
     expect(kelasRes['kelas'], contains('X RPL 1'));
 
     final siswaRes = jsonDecode((await http.get(Uri.parse('$baseUrl/api/public/siswa?kelas=X%20RPL%201'))).body);
-    final firstId = (siswaRes['siswa'] as List).first['id'].toString();
+    final firstSiswa = (siswaRes['siswa'] as List).first as Map;
+    // H2: endpoint publik tidak boleh membocorkan id internal siswa
+    expect(firstSiswa.containsKey('id'), isFalse);
 
-    // 2. Register device & submit absen
+    // 2. Register device (wajib verifikasi NIS) & submit absen
     const devId = 'android-device-001';
     final reg = jsonDecode((await http.post(
       Uri.parse('$baseUrl/api/device/register'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': devId, 'student_id': firstId}),
+      body: jsonEncode({
+        'device_id': devId,
+        'kelas': 'X RPL 1',
+        'absen_no': firstSiswa['absen_no'].toString(),
+        'nis': '24001',
+      }),
     )).body);
     expect(reg['ok'], isTrue);
 
@@ -113,6 +120,52 @@ void main() {
     expect(pdfResp.bodyBytes.length, greaterThan(100));
   });
 
+  test('Student login: NISN + default password, wrong password rejected, change password', () async {
+    const dev = 'siswa-login-dev-01';
+    // Password awal = NISN (siswa belum pernah set password)
+    final ok1 = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/student/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev, 'nisn': '24001', 'password': '24001'}),
+    )).body);
+    expect(ok1['ok'], isTrue);
+    expect(ok1['student']['must_change'], isTrue);
+
+    // Password salah ditolak (401)
+    final bad = await http.post(
+      Uri.parse('$baseUrl/api/student/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev, 'nisn': '24001', 'password': 'salah'}),
+    );
+    expect(bad.statusCode, 401);
+    expect(jsonDecode(bad.body)['ok'], isFalse);
+
+    // Ganti password
+    final chg = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/student/password'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev, 'old_password': '24001', 'new_password': 'rahasiaku'}),
+    )).body);
+    expect(chg['ok'], isTrue);
+
+    // Password default lama kini ditolak
+    final usingOld = await http.post(
+      Uri.parse('$baseUrl/api/student/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev, 'nisn': '24001', 'password': '24001'}),
+    );
+    expect(usingOld.statusCode, 401);
+
+    // Password baru diterima & tidak lagi must_change
+    final ok2 = jsonDecode((await http.post(
+      Uri.parse('$baseUrl/api/student/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'device_id': dev, 'nisn': '24001', 'password': 'rahasiaku'}),
+    )).body);
+    expect(ok2['ok'], isTrue);
+    expect(ok2['student']['must_change'], isFalse);
+  });
+
   test('Single-use QR auto-rotates after 1 student & student kelas/jurusan stay unchanged', () async {
     final adminLogin = jsonDecode((await http.post(
       Uri.parse('$baseUrl/api/login'),
@@ -134,12 +187,12 @@ void main() {
     await http.post(
       Uri.parse('$baseUrl/api/device/register'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': dev1, 'student_id': s1['id']}),
+      body: jsonEncode({'device_id': dev1, 'kelas': s1['kelas'], 'absen_no': s1['absen_no'].toString(), 'nis': s1['nis'].toString()}),
     );
     await http.post(
       Uri.parse('$baseUrl/api/device/register'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': dev2, 'student_id': s2['id']}),
+      body: jsonEncode({'device_id': dev2, 'kelas': s2['kelas'], 'absen_no': s2['absen_no'].toString(), 'nis': s2['nis'].toString()}),
     );
 
     final qr1 = jsonDecode((await http.get(
@@ -206,7 +259,7 @@ void main() {
     await http.post(
       Uri.parse('$baseUrl/api/device/register'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': devId, 'student_id': students[0]['id']}),
+      body: jsonEncode({'device_id': devId, 'kelas': students[0]['kelas'], 'absen_no': students[0]['absen_no'].toString(), 'nis': students[0]['nis'].toString()}),
     );
 
     // 1. Check-in at 06:50 on a Monday (2026-12-21)
@@ -390,7 +443,12 @@ void main() {
 
       final stuList = await service.store.query('students');
       final stu = stuList[1];
-      await service.registerDevice('dev_wa_test_openwa', stu['id'].toString());
+      await service.registerDevice(
+        deviceId: 'dev_wa_test_openwa',
+        kelas: stu['kelas'].toString(),
+        absenNo: stu['absen_no'].toString(),
+        nis: stu['nis'].toString(),
+      );
       final absenRes = await service.submitAbsen(
         deviceId: 'dev_wa_test_openwa',
         qr: await service.ensureQrToken(),

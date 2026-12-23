@@ -33,9 +33,13 @@ void main() {
         'absen_no': '$i',
       });
       expect(addRes.ok, isTrue);
-      final sid = addRes.data['id'].toString();
       final dev = 'nfr-dev-${i.toString().padLeft(4, '0')}';
-      final reg = await service.registerDevice(dev, sid);
+      final reg = await service.registerDevice(
+        deviceId: dev,
+        kelas: 'X RPL 1',
+        absenNo: '$i',
+        nis: '90${i.toString().padLeft(3, '0')}',
+      );
       expect(reg.ok, isTrue);
       deviceIds.add(dev);
     }
