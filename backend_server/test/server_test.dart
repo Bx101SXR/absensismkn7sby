@@ -367,11 +367,18 @@ void main() {
     String? receivedPath;
     final mockWa = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     mockWa.listen((req) async {
+      if (req.method == 'GET' && req.uri.path == '/api/sessions') {
+        req.response.statusCode = 200;
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode({'id': 'uuid-sess-001', 'name': 'default', 'status': 'ready'}));
+        await req.response.close();
+        return;
+      }
       receivedPath = req.uri.path;
       receivedApiKey = req.headers.value('x-api-key');
       final raw = await utf8.decoder.bind(req).join();
       receivedBody = jsonDecode(raw) as Map<String, dynamic>;
-      req.response.statusCode = 200;
+      req.response.statusCode = 201;
       await req.response.close();
     });
 
@@ -392,7 +399,7 @@ void main() {
       expect(absenRes.ok, isTrue);
       await service.flushNotifications();
 
-      expect(receivedPath, '/api/sessions/default/messages/send-text');
+      expect(receivedPath, '/api/sessions/uuid-sess-001/messages/send-text');
       expect(receivedApiKey, 'owa_k1_test_secret');
       expect(receivedBody?['chatId'], endsWith('@c.us'));
       expect(receivedBody?['text'], isNotEmpty);
