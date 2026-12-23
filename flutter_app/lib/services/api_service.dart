@@ -220,6 +220,9 @@ class ApiService {
     required double lng,
     required double accuracy,
     bool mock = false,
+    bool rootDetected = false,
+    bool mockLocation = false,
+    bool locationInjected = false,
   }) async {
     final response = await _client.post(
       Uri.parse('$_baseUrl$absenEndpoint'),
@@ -231,6 +234,9 @@ class ApiService {
         'lng': lng,
         'accuracy': accuracy,
         if (mock) 'mock': true,
+        if (rootDetected) 'root_detected': true,
+        if (mockLocation) 'mock_location': true,
+        if (locationInjected) 'location_injected': true,
       }),
     );
     return _handleResponse(response);
