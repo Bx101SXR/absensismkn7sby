@@ -14,6 +14,7 @@ void main() {
   });
 
   tearDown(() async {
+    await service.flushNotifications();
     await service.store.closeAll();
     if (await tempDir.exists()) {
       await tempDir.delete(recursive: true);

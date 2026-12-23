@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -57,6 +58,9 @@ class SihadirService {
 
   final Map<String, List<int>> _loginFailures = {};
   final Map<String, List<int>> _resetFailures = {};
+  final Map<String, String> _settingsCache = {};
+  final List<Future<void>> _pendingNotifs = [];
+  bool? _hasHolidaysCache;
   DateTime? nowOverride;
   String? _sessionToken;
   Map<String, dynamic>? _currentUser;
@@ -95,12 +99,16 @@ class SihadirService {
   // ---------------- Settings & QR ----------------
 
   Future<String> getSetting(String key) async {
+    final cached = _settingsCache[key];
+    if (cached != null) return cached;
     final r = await store.one('settings', where: 'id = ?', params: [key]);
-    if (r != null && r['value'] != null) return r['value'].toString();
-    return defaultSettings[key] ?? '';
+    final val = (r != null && r['value'] != null) ? r['value'].toString() : (defaultSettings[key] ?? '');
+    if (r != null) _settingsCache[key] = val;
+    return val;
   }
 
   Future<void> setSetting(String key, String value) async {
+    _settingsCache[key] = value;
     await store.put('settings', {'id': key, 'value': value});
   }
 
@@ -363,6 +371,18 @@ class SihadirService {
     throw HttpException('HTTP ${resp.statusCode}');
   }
 
+  Future<void> flushNotifications() async {
+    if (_pendingNotifs.isNotEmpty) {
+      await Future.wait(List<Future<void>>.from(_pendingNotifs));
+    }
+  }
+
+  void _enqueueNotif(Map<String, dynamic> student, String kind, String message) {
+    late final Future<void> f;
+    f = _notifyStudent(student, kind, message).whenComplete(() => _pendingNotifs.remove(f));
+    _pendingNotifs.add(f);
+  }
+
   Future<void> _notifyStudent(Map<String, dynamic> student, String kind, String message) async {
     final targets = [
       (student['wali_name']?.toString(), student['wali_phone']?.toString()),
@@ -542,8 +562,8 @@ class SihadirService {
         final timeStr = _fmtTime(n);
         await store.update('attendance', prev['id'].toString(), {'checkout_time': timeStr});
         final msg =
-            "[SIHADIR] ${s['name']} (${s['kelas']}) telah PULANG dari sekolah pukul ${timeStr.substring(0, 5)} WIB.";
-        await _notifyStudent(s, 'Pulang', msg);
+            "[SIHADIR] ${s['name']} (${s['kelas']}) telah PULANG pukul ${timeStr.substring(0, 5)} WIB.";
+        _enqueueNotif(s, 'Pulang', msg);
         await regenerateQrToken();
         return ApiResult.success({
           'result': 'Pulang',
@@ -594,7 +614,7 @@ class SihadirService {
     final msg =
         "[SIHADIR] ${s['name']} (${s['kelas']}) ${status == 'Hadir' ? 'hadir' : 'TERLAMBAT'} "
         "di sekolah pukul ${timeStr.substring(0, 5)} WIB, ${n.day.toString().padLeft(2, '0')}/${n.month.toString().padLeft(2, '0')}/${n.year}.";
-    await _notifyStudent(s, status, msg);
+    _enqueueNotif(s, status, msg);
 
     // 5. Putar QR token otomatis setelah digunakan 1 siswa
     //    (data siswa per kelas/jurusan tidak ikut berubah).
@@ -1230,8 +1250,11 @@ class SihadirService {
 
   /// Cek apakah tanggal adalah hari libur atau bukan hari kerja.
   Future<String?> checkHolidayOrNonWorkday(String dateStr) async {
-    final h = await store.one('holidays', where: "date = ? AND active != '0'", params: [dateStr]);
-    if (h != null) return 'Hari Libur: ${h['name']}';
+    _hasHolidaysCache ??= (await store.query('holidays', where: "active != '0'")).isNotEmpty;
+    if (_hasHolidaysCache == true) {
+      final h = await store.one('holidays', where: "date = ? AND active != '0'", params: [dateStr]);
+      if (h != null) return 'Hari Libur: ${h['name']}';
+    }
     final parsed = DateTime.tryParse(dateStr);
     if (parsed != null) {
       final workdaysStr = await getSetting('workdays');
@@ -1258,6 +1281,7 @@ class SihadirService {
     if (date.trim().isEmpty || name.trim().isEmpty) {
       return ApiResult.fail('Tanggal dan nama hari libur wajib diisi');
     }
+    _hasHolidaysCache = true;
     final id = await store.put('holidays', {
       'date': date.trim(),
       'name': name.trim(),
@@ -1271,6 +1295,7 @@ class SihadirService {
       return ApiResult.fail('Akses ditolak: hanya Admin');
     }
     await store.update('holidays', id, {'deleted': 1, 'active': '0'});
+    _hasHolidaysCache = null;
     return ApiResult.success();
   }
 
