@@ -27,3 +27,8 @@ flutter_app/linux/flutter/generated_plugin_registrant.h
 flutter_app/linux/flutter/generated_plugins.cmake
 flutter_app/macos/Flutter/ephemeral/
 flutter_app/macos/Flutter/GeneratedPluginRegistrant.swift
+
+# OpenWA gateway (bundled source; generated/runtime dirs excluded)
+openwa_gateway/node_modules/
+openwa_gateway/dist/
+openwa_gateway/data/
