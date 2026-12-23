@@ -84,8 +84,8 @@ void main() {
       body: jsonEncode({
         'device_id': devId,
         'qr': qrToken,
-        'lat': -7.2575,
-        'lng': 112.7521,
+        'lat': -7.2514,
+        'lng': 112.7312,
         'accuracy': 10.0,
       }),
     )).body);
@@ -158,7 +158,7 @@ void main() {
     final abs1 = jsonDecode((await http.post(
       Uri.parse('$baseUrl/api/absen'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': dev1, 'qr': qr1, 'lat': -7.2575, 'lng': 112.7521}),
+      body: jsonEncode({'device_id': dev1, 'qr': qr1, 'lat': -7.2514, 'lng': 112.7312}),
     )).body);
     expect(abs1['ok'], isTrue);
     expect(abs1['qr_rotated'], isTrue);
@@ -173,7 +173,7 @@ void main() {
     final abs2Old = await http.post(
       Uri.parse('$baseUrl/api/absen'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': dev2, 'qr': qr1, 'lat': -7.2575, 'lng': 112.7521}),
+      body: jsonEncode({'device_id': dev2, 'qr': qr1, 'lat': -7.2514, 'lng': 112.7312}),
     );
     expect(abs2Old.statusCode, 422);
 
@@ -181,7 +181,7 @@ void main() {
     final abs2New = jsonDecode((await http.post(
       Uri.parse('$baseUrl/api/absen'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': dev2, 'qr': qr2, 'lat': -7.2575, 'lng': 112.7521}),
+      body: jsonEncode({'device_id': dev2, 'qr': qr2, 'lat': -7.2514, 'lng': 112.7312}),
     )).body);
     expect(abs2New['ok'], isTrue);
 
@@ -222,7 +222,7 @@ void main() {
     final resIn = jsonDecode((await http.post(
       Uri.parse('$baseUrl/api/absen'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': devId, 'qr': qrIn, 'lat': -7.2575, 'lng': 112.7521}),
+      body: jsonEncode({'device_id': devId, 'qr': qrIn, 'lat': -7.2514, 'lng': 112.7312}),
     )).body);
     expect(resIn['ok'], isTrue);
     expect(resIn['status'], 'Hadir');
@@ -233,7 +233,7 @@ void main() {
     final resOut = jsonDecode((await http.post(
       Uri.parse('$baseUrl/api/absen'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': devId, 'qr': qrOut, 'lat': -7.2575, 'lng': 112.7521}),
+      body: jsonEncode({'device_id': devId, 'qr': qrOut, 'lat': -7.2514, 'lng': 112.7312}),
     )).body);
     expect(resOut['ok'], isTrue);
     expect(resOut['status'], 'Pulang');
@@ -256,7 +256,7 @@ void main() {
     final resHol = await http.post(
       Uri.parse('$baseUrl/api/absen'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'device_id': devId, 'qr': qrHol, 'lat': -7.2575, 'lng': 112.7521}),
+      body: jsonEncode({'device_id': devId, 'qr': qrHol, 'lat': -7.2514, 'lng': 112.7312}),
     );
     expect(resHol.statusCode, 422);
     final alpaHol = jsonDecode((await http.post(
@@ -406,7 +406,7 @@ void main() {
       final absenRes = await service.submitAbsen(
         deviceId: 'dev_wa_test_openwa',
         qr: await service.ensureQrToken(),
-        geo: const GeoFix(lat: -7.2575, lng: 112.7521, accuracy: 10.0),
+        geo: const GeoFix(lat: -7.2514, lng: 112.7312, accuracy: 10.0),
       );
       expect(absenRes.ok, isTrue);
       await service.flushNotifications();
