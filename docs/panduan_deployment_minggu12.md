@@ -32,7 +32,31 @@ Dokumen ini merupakan **Output Wajib Minggu 12** (*Aplikasi pada lingkungan depl
    - **WhatsApp Gateway**: pilih provider (`Generik`, `Baileys`, `OpenWA`, atau `Convia`), isi URL & Token gateway.
    - **Supabase**: isi `Supabase URL` dan `Supabase API Key` untuk sinkronisasi Push/Pull.
 
-### B. Web Dashboard (`web_dashboard`)
+### B. Deploy Cloud Gratis 24/7 (Render.com + Supabase + Cloudflare Pages + UptimeRobot)
+1. **Siapkan Database di Supabase (Gratis)**:
+   - Buat project di `https://supabase.com` → salin **Project URL** (`SUPABASE_URL`) dan **Service Role / Anon Key** (`SUPABASE_KEY`).
+   - Pastikan tabel (`users`, `kelas`, `students`, `settings`, `attendance`, `holidays`, `leaves`, `rejections`, `notifs`, `resets`) dibuat di Supabase SQL Editor.
+2. **Deploy Backend ke Render.com (Gratis via `render.yaml` & `Dockerfile`)**:
+   - Buka `https://render.com` → **New → Blueprint** → hubungkan ke repo `Bx101SXR/absensismkn7sby`.
+   - Render otomatis membaca `render.yaml` dan `backend_server/Dockerfile`.
+   - Isi Environment Variables: `SUPABASE_URL`, `SUPABASE_KEY`, (dan opsional `WA_PROVIDER`, `WA_GATEWAY_URL`, `WA_GATEWAY_TOKEN`). `AES_KEY` & `JWT_KEY` otomatis dibuat tetap oleh Render agar enkripsi/token tidak berubah saat container restart.
+   - Saat server menyala, backend otomatis melakukan **Pull dari Supabase** dan setiap perubahan data otomatis di-mirror ke Supabase.
+3. **Jaga Server Tetap Aktif (UptimeRobot Gratis)**:
+   - Daftar gratis di `https://uptimerobot.com` → buat monitor HTTP ke `https://<nama-app>.onrender.com/health` setiap 5 menit agar server tidak tidur di jam sekolah.
+4. **Deploy Web Dashboard ke Cloudflare Pages (Gratis)**:
+   - Build static web dengan URL backend Render:
+     ```powershell
+     cd web_dashboard
+     flutter build web --no-pub --release --dart-define=API_URL=https://<nama-app>.onrender.com
+     ```
+   - Unggah folder `web_dashboard/build/web` ke **Cloudflare Pages** (atau GitHub Pages).
+5. **Build APK Android Siswa**:
+   ```powershell
+   cd mobile_siswa
+   flutter build apk --release --dart-define=API_URL=https://<nama-app>.onrender.com
+   ```
+
+### C. Web Dashboard (`web_dashboard`) — Manual / Lokal
 1. **Build static web produksi**:
    ```powershell
    cd web_dashboard
@@ -41,7 +65,7 @@ Dokumen ini merupakan **Output Wajib Minggu 12** (*Aplikasi pada lingkungan depl
 2. Hasil build di `web_dashboard/build/web/` dapat di-deploy ke **Nginx**, **Cloudflare Pages**, **Vercel**, atau **Firebase Hosting**.
 3. Pastikan `DashboardApi.defaultUrl` di `lib/services/dashboard_api.dart` diarahkan ke domain HTTPS backend produksi sebelum build.
 
-### C. Aplikasi Mobile Siswa (`mobile_siswa` — Android)
+### D. Aplikasi Mobile Siswa (`mobile_siswa` — Android) — Manual / Lokal
 1. Arahkan `StudentApi.defaultUrl` di `mobile_siswa/lib/services/student_api.dart` ke domain HTTPS backend produksi.
 2. Build APK rilis untuk distribusi ke HP Android siswa:
    ```powershell

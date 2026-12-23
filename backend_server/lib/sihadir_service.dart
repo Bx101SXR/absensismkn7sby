@@ -71,7 +71,11 @@ class SihadirService {
     this.demoMode = true,
   });
 
-  static Future<SihadirService> openAt(String baseDir, {bool demoMode = true}) async {
+  static Future<SihadirService> openAt(
+    String baseDir, {
+    bool demoMode = true,
+    bool autoSyncSupabase = true,
+  }) async {
     final crypto = await CryptoUtils.init(baseDir);
     final store = await MultiNodeStore.open(
       dataDir: p.join(baseDir, 'db'),
@@ -79,7 +83,25 @@ class SihadirService {
     );
     final svc = SihadirService(store: store, crypto: crypto, demoMode: demoMode);
     await svc.seed();
+    if (autoSyncSupabase) {
+      await svc.initSupabaseSync();
+    }
     return svc;
+  }
+
+  /// Jika SUPABASE_URL & SUPABASE_KEY tersedia, tarik data terbaru saat startup
+  /// dan aktifkan mirror otomatis setiap penulisan baris ke Supabase.
+  Future<void> initSupabaseSync({SupabaseRestClient? clientOverride}) async {
+    final url = await getSetting('supabase_url');
+    final key = await getSetting('supabase_key');
+    if (clientOverride == null && (url.trim().isEmpty || key.trim().isEmpty)) {
+      return;
+    }
+    final client = clientOverride ?? SupabaseRestClient(baseUrl: url, apiKey: key);
+    await pullFromSupabase(clientOverride: client);
+    store.onRowWritten = (table, row) async {
+      await client.upsert(table, row);
+    };
   }
 
   DateTime now() {
@@ -98,7 +120,20 @@ class SihadirService {
 
   // ---------------- Settings & QR ----------------
 
+  static const Map<String, String> _envSettingKeys = {
+    'supabase_url': 'SUPABASE_URL',
+    'supabase_key': 'SUPABASE_KEY',
+    'wa_provider': 'WA_PROVIDER',
+    'wa_gateway_url': 'WA_GATEWAY_URL',
+    'wa_gateway_token': 'WA_GATEWAY_TOKEN',
+  };
+
   Future<String> getSetting(String key) async {
+    final envKey = _envSettingKeys[key];
+    if (envKey != null) {
+      final envVal = Platform.environment[envKey]?.trim();
+      if (envVal != null && envVal.isNotEmpty) return envVal;
+    }
     final cached = _settingsCache[key];
     if (cached != null) return cached;
     final r = await store.one('settings', where: 'id = ?', params: [key]);

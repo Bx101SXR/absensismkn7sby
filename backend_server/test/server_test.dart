@@ -2,8 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:sihadir_backend/crypto_utils.dart';
+import 'package:sihadir_backend/multi_node_store.dart';
 import 'package:sihadir_backend/server_handler.dart';
 import 'package:sihadir_backend/sihadir_service.dart';
+import 'package:sihadir_backend/supabase_client.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -283,5 +287,68 @@ void main() {
     )).body);
     expect(restore['ok'], isTrue);
     expect((restore['restored'] as int), greaterThan(0));
+  });
+
+  test('Cloud Deployment: /health, Env AES/JWT keys, & Supabase auto-sync on boot/write', () async {
+    // 1. Health check endpoint
+    final health = jsonDecode((await http.get(Uri.parse('$baseUrl/health'))).body);
+    expect(health['ok'], isTrue);
+
+    // 2. Deterministic AES_KEY / JWT_KEY from env across restarts
+    final dir1 = await Directory.systemTemp.createTemp('sihadir_env1_');
+    final dir2 = await Directory.systemTemp.createTemp('sihadir_env2_');
+    try {
+      final c1 = await CryptoUtils.init(dir1.path, env: {
+        'AES_KEY': 'my-fixed-secret-passphrase',
+        'JWT_KEY': '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      });
+      final c2 = await CryptoUtils.init(dir2.path, env: {
+        'AES_KEY': 'my-fixed-secret-passphrase',
+        'JWT_KEY': '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      });
+      expect(c2.decryptText(c1.encryptText('62812345')), '62812345');
+      expect(c2.jwtDecode(c1.jwtEncode({'sub': 'u1'})), isNotNull);
+    } finally {
+      await dir1.delete(recursive: true);
+      await dir2.delete(recursive: true);
+    }
+
+    // 3. Supabase startup pull & write auto-mirror
+    final remoteDb = <String, Map<String, Map<String, dynamic>>>{};
+    final kelasRow = <String, dynamic>{
+      'id': 'k_cloud_boot',
+      'name': 'XII RPL 2',
+      'jurusan': 'RPL',
+      'active': '1',
+      'deleted': 0,
+      'updated_at': (DateTime.now().microsecondsSinceEpoch / 1000000.0) + 100,
+    };
+    kelasRow['row_hash'] = MultiNodeStore.makeHash('kelas', kelasRow);
+    remoteDb['kelas'] = {'k_cloud_boot': kelasRow};
+
+    final mockHttp = MockClient((req) async {
+      final table = req.url.pathSegments.last;
+      if (req.method == 'POST') {
+        final row = jsonDecode(req.body) as Map<String, dynamic>;
+        remoteDb.putIfAbsent(table, () => {})[row['id'].toString()] = row;
+        return http.Response(jsonEncode([row]), 201);
+      }
+      if (req.method == 'GET') {
+        return http.Response(jsonEncode((remoteDb[table] ?? {}).values.toList()), 200);
+      }
+      return http.Response('Method not allowed', 405);
+    });
+
+    final sb = SupabaseRestClient(
+      baseUrl: 'https://example.supabase.co',
+      apiKey: 'key',
+      httpClient: mockHttp,
+    );
+    await service.initSupabaseSync(clientOverride: sb);
+    expect(await service.store.get('kelas', 'k_cloud_boot'), isNotNull);
+
+    await service.addHoliday('2026-12-31', 'Tahun Baru');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(remoteDb['holidays']?.values.any((h) => h['name'] == 'Tahun Baru'), isTrue);
   });
 }

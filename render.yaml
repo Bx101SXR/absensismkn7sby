@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: sihadir-backend
+    runtime: docker
+    rootDir: backend_server
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: AES_KEY
+        generateValue: true
+      - key: JWT_KEY
+        generateValue: true
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: WA_PROVIDER
+        sync: false
+      - key: WA_GATEWAY_URL
+        sync: false
+      - key: WA_GATEWAY_TOKEN
+        sync: false

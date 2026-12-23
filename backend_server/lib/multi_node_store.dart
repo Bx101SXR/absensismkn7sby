@@ -61,6 +61,7 @@ class MultiNodeStore {
   String activeNode = 'lokal';
   String? _supabaseUrl;
   String? _supabaseKey;
+  Future<void> Function(String table, Map<String, dynamic> row)? onRowWritten;
   static bool _ffiInitialized = false;
 
   /// Alias kompatibilitas untuk lapisan layanan backend Dart.
@@ -256,6 +257,11 @@ class MultiNodeStore {
 
     await _upsert(node, table, row);
     await push(node, table, [row]);
+    final hook = onRowWritten;
+    if (hook != null) {
+      // Sinkronisasi non-blocking ke Supabase jika aktif
+      hook(table, Map<String, dynamic>.from(row)).catchError((_) {});
+    }
     return row['id'] as String;
   }
 

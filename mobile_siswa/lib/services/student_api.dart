@@ -7,8 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 class StudentApi {
-  static String get defaultUrl =>
-      (!kIsWeb && Platform.isAndroid) ? 'http://10.0.2.2:5000' : 'http://localhost:5000';
+  static const String _envApiUrl = String.fromEnvironment('API_URL');
+  static String get defaultUrl {
+    if (_envApiUrl.isNotEmpty) return _envApiUrl.replaceAll(RegExp(r'/+$'), '');
+    return (!kIsWeb && Platform.isAndroid) ? 'http://10.0.2.2:5000' : 'http://localhost:5000';
+  }
   final http.Client client;
 
   StudentApi({http.Client? client}) : client = client ?? http.Client();
