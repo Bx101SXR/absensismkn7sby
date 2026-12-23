@@ -26,10 +26,10 @@ Setiap node (`lokal`, `cloud1`..`cloud4`) menyimpan tabel berikut dengan kolom `
 2. `kelas`: `name`, `jurusan`, `active`
 3. `students`: `nis`, `name`, `kelas`, `jurusan`, `absen_no`, `wali_name`, `wali_phone` *(AES-256-GCM)*, `guruwali_name`, `guruwali_phone` *(AES-256-GCM)*, `device_id`, `active`
 4. `settings`: `value` (`school_name`, `school_lat`, `school_lng`, `radius_m`, `cutoff`, `checkout_time`, `workdays`, `qr_token`, `wa_provider`, `wa_gateway_url`, `wa_gateway_token`, `supabase_url`, `supabase_key`)
-5. `attendance`: `student_id`, `date`, `time`, `checkout_time`, `status`, `lat` *(AES-256-GCM)*, `lng` *(AES-256-GCM)*, `distance`, `device_id`
+5. `attendance`: `student_id`, `date`, `time`, `checkout_time`, `status`, `lat` *(AES-256-GCM)*, `lng` *(AES-256-GCM)*, `distance`, `device_id`, `root_detected`, `mock_location`
 6. `holidays`: `date`, `name`, `active`
 7. `leaves`: `student_id`, `date`, `type`, `reason`, `status`, `decided_by`
-8. `rejections`: `student_id`, `device_id`, `reason`, `ts`, `lat` *(AES-256-GCM)*, `lng` *(AES-256-GCM)*
+8. `rejections`: `student_id`, `device_id`, `reason`, `ts`, `lat` *(AES-256-GCM)*, `lng` *(AES-256-GCM)*, `root_detected`, `mock_location`
 9. `notifs`: `student_id`, `kind`, `to_name`, `to_phone` *(AES-256-GCM)*, `message`, `status`, `ts`
 10. `resets`: `username`, `token`, `used`
 
