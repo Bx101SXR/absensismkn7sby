@@ -1321,10 +1321,12 @@ class _PengaturanPageState extends State<_PengaturanPage> {
   final _cutoffCtrl = TextEditingController();
   final _checkoutCtrl = TextEditingController();
   final _workdaysCtrl = TextEditingController();
+  String _waProvider = '';
   final _waUrlCtrl = TextEditingController();
   final _waSessionIdCtrl = TextEditingController();
   final _waSessionNameCtrl = TextEditingController();
   final _waConviaPhoneIdCtrl = TextEditingController();
+  final _waTokenCtrl = TextEditingController();
   final _sbUrlCtrl = TextEditingController();
   final _sbKeyCtrl = TextEditingController();
   List<Map<String, dynamic>> _holidays = [];
@@ -1350,6 +1352,7 @@ class _PengaturanPageState extends State<_PengaturanPage> {
     _waSessionIdCtrl.dispose();
     _waSessionNameCtrl.dispose();
     _waConviaPhoneIdCtrl.dispose();
+    _waTokenCtrl.dispose();
     _sbUrlCtrl.dispose();
     _sbKeyCtrl.dispose();
     super.dispose();
@@ -1378,10 +1381,13 @@ class _PengaturanPageState extends State<_PengaturanPage> {
       _cutoffCtrl.text = p['cutoff']?.toString() ?? '';
       _checkoutCtrl.text = p['checkout_time']?.toString() ?? '15:00';
       _workdaysCtrl.text = p['workdays']?.toString() ?? '1,2,3,4,5,6';
+      final wp = (p['wa_provider']?.toString() ?? '').trim().toLowerCase();
+      _waProvider = const ['', 'openwa', 'baileys', 'convia'].contains(wp) ? wp : '';
       _waUrlCtrl.text = p['wa_gateway_url']?.toString() ?? '';
       _waSessionIdCtrl.text = p['wa_session_id']?.toString() ?? '';
       _waSessionNameCtrl.text = p['wa_session_name']?.toString() ?? '';
       _waConviaPhoneIdCtrl.text = p['wa_convia_phone_id']?.toString() ?? '';
+      _waTokenCtrl.text = p['wa_gateway_token']?.toString() ?? '';
       _sbUrlCtrl.text = p['supabase_url']?.toString() ?? '';
       _sbKeyCtrl.text = p['supabase_key']?.toString() ?? '';
       _qrToken = p['qr_token']?.toString() ?? '';
@@ -1473,13 +1479,38 @@ class _PengaturanPageState extends State<_PengaturanPage> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  TextField(controller: _waUrlCtrl, decoration: const InputDecoration(labelText: 'WhatsApp Gateway URL (contoh: http://localhost:2785)', border: OutlineInputBorder())),
+                  DropdownButtonFormField<String>(
+                    initialValue: _waProvider,
+                    decoration: const InputDecoration(labelText: 'Provider WhatsApp Gateway', border: OutlineInputBorder()),
+                    items: const [
+                      DropdownMenuItem(value: '', child: Text('Generik (default)')),
+                      DropdownMenuItem(value: 'openwa', child: Text('OpenWA (rmyndharis/OpenWA)')),
+                      DropdownMenuItem(value: 'baileys', child: Text('Baileys')),
+                      DropdownMenuItem(value: 'convia', child: Text('Convia')),
+                    ],
+                    onChanged: (v) => setState(() => _waProvider = v ?? ''),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _waUrlCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'WhatsApp Gateway URL',
+                      hintText: 'https://openwa.../api/sessions/default/messages/send-text',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
                   const SizedBox(height: 10),
                   TextField(controller: _waSessionIdCtrl, decoration: const InputDecoration(labelText: 'OpenWA Session ID', border: OutlineInputBorder())),
                   const SizedBox(height: 10),
                   TextField(controller: _waSessionNameCtrl, decoration: const InputDecoration(labelText: 'OpenWA Session Name', border: OutlineInputBorder())),
                   const SizedBox(height: 10),
                   TextField(controller: _waConviaPhoneIdCtrl, decoration: const InputDecoration(labelText: 'Convia Phone Number ID', border: OutlineInputBorder())),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _waTokenCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'WhatsApp API Key / Token', border: OutlineInputBorder()),
+                  ),
                   const SizedBox(height: 10),
                   TextField(controller: _sbUrlCtrl, decoration: const InputDecoration(labelText: 'Supabase URL', border: OutlineInputBorder())),
                   const SizedBox(height: 10),
@@ -1495,11 +1526,12 @@ class _PengaturanPageState extends State<_PengaturanPage> {
                         'cutoff': _cutoffCtrl.text,
                         'checkout_time': _checkoutCtrl.text,
                         'workdays': _workdaysCtrl.text,
-                        'wa_provider': 'openwa',
+                        'wa_provider': _waProvider,
                         'wa_session_id': _waSessionIdCtrl.text,
                         'wa_session_name': _waSessionNameCtrl.text,
                         'wa_convia_phone_id': _waConviaPhoneIdCtrl.text,
                         'wa_gateway_url': _waUrlCtrl.text,
+                        'wa_gateway_token': _waTokenCtrl.text,
                         'supabase_url': _sbUrlCtrl.text,
                         'supabase_key': _sbKeyCtrl.text,
                       });

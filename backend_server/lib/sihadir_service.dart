@@ -373,6 +373,28 @@ class SihadirService {
 
   // ---------------- WhatsApp Notification (FR-05) ----------------
 
+  static String formatOpenWaChatId(String to) {
+    final trimmed = to.trim();
+    if (trimmed.contains('@')) return trimmed;
+    var digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('0')) {
+      digits = '62${digits.substring(1)}';
+    }
+    return digits.isEmpty ? trimmed : '$digits@c.us';
+  }
+
+  static String resolveWaUrl(String provider, String rawUrl) {
+    final u = rawUrl.trim();
+    if (u.isEmpty) return '';
+    final p = provider.trim().toLowerCase();
+    if (p == 'openwa' && !u.contains('/send-text') && !u.contains('/api/sessions/')) {
+      var base = u.replaceAll(RegExp(r'/+$'), '');
+      if (base.endsWith('/api')) base = base.substring(0, base.length - 4);
+      return '$base/api/sessions/default/messages/send-text';
+    }
+    return u;
+  }
+
   static Map<String, dynamic> buildWaPayload(String provider, String to, String message) {
     switch (provider.trim().toLowerCase()) {
       case 'baileys':
@@ -434,8 +456,8 @@ class SihadirService {
   }
 
   Future<String> _sendWa(String to, String message) async {
-    final url = await getSetting('wa_gateway_url');
-    if (url.trim().isEmpty) {
+    final rawUrl = await getSetting('wa_gateway_url');
+    if (rawUrl.trim().isEmpty) {
       return 'terkirim (simulasi)';
     }
     final provider = await getSetting('wa_provider');
@@ -451,7 +473,7 @@ class SihadirService {
       payload['whatsapp_phone_number_id'] = conviaPhoneId.trim();
     }
 
-    final sendUrl = _waSendUrl(url, p, sessionId);
+    final sendUrl = _waSendUrl(rawUrl, p, sessionId);
     final headers = _waHeaders(p, token);
 
     final resp = await http
