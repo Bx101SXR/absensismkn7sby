@@ -141,9 +141,12 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
     });
   }
 
-  void _openScanner() {
+  Future<void> _openScanner() async {
     if (_canUseLiveCamera) {
-      _scannerCtrl?.dispose();
+      final old = _scannerCtrl;
+      _scannerCtrl = null;
+      await old?.dispose();
+      if (!mounted) return;
       _scannerCtrl = MobileScannerController();
       _torchOn = false;
     }
@@ -153,10 +156,11 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
     });
   }
 
-  void _closeScanner() {
-    _scannerCtrl?.dispose();
+  Future<void> _closeScanner() async {
+    final old = _scannerCtrl;
     _scannerCtrl = null;
     setState(() => _sec = _Sec.home);
+    await old?.dispose();
   }
 
   Future<void> _register() async {
@@ -182,8 +186,9 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
         lat: double.tryParse(_latCtrl.text) ?? _schoolLat,
         lng: double.tryParse(_lngCtrl.text) ?? _schoolLng,
       );
-      _scannerCtrl?.dispose();
+      final old = _scannerCtrl;
       _scannerCtrl = null;
+      await old?.dispose();
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -216,8 +221,9 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
       ),
     );
     if (ok == true) {
-      _scannerCtrl?.dispose();
+      final old = _scannerCtrl;
       _scannerCtrl = null;
+      await old?.dispose();
       await _api.resetDeviceSession();
       await _init();
     }
@@ -503,6 +509,47 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                         if (_canUseLiveCamera && _scannerCtrl != null)
                           MobileScanner(
                             controller: _scannerCtrl,
+                            placeholderBuilder: (_, __) => Container(
+                              color: const Color(0xFF0F172A),
+                              child: const Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  CircularProgressIndicator(color: Color(0xFF38BDF8)),
+                                  SizedBox(height: 12),
+                                  Text(
+                                    'Membuka kamera QR...',
+                                    style: TextStyle(color: Colors.white70, fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            errorBuilder: (_, error, __) {
+                              final msg = error.errorCode == MobileScannerErrorCode.permissionDenied
+                                  ? 'Izin kamera ditolak. Aktifkan izin Kamera di Pengaturan HP lalu coba lagi.'
+                                  : 'Kamera tidak dapat dibuka (${error.errorCode.name}): ${error.errorDetails?.message ?? 'Periksa izin kamera perangkat'}';
+                              return Container(
+                                color: const Color(0xFF0F172A),
+                                padding: const EdgeInsets.all(16),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(Icons.videocam_off_outlined, size: 40, color: Color(0xFFF87171)),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      msg,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    FilledButton.icon(
+                                      icon: const Icon(Icons.refresh, size: 16),
+                                      label: const Text('Coba Buka Kamera'),
+                                      onPressed: _openScanner,
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
                             onDetect: (cap) {
                               final code = cap.barcodes.firstOrNull?.rawValue;
                               if (code != null && !_busy) _submitQr(code);
@@ -533,13 +580,15 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                             ),
                           ),
                         // Viewfinder Overlay Frame
-                        Center(
-                          child: Container(
-                            width: 185,
-                            height: 185,
-                            decoration: BoxDecoration(
-                              border: Border.all(color: const Color(0xFF38BDF8), width: 2.5),
-                              borderRadius: BorderRadius.circular(14),
+                        IgnorePointer(
+                          child: Center(
+                            child: Container(
+                              width: 185,
+                              height: 185,
+                              decoration: BoxDecoration(
+                                border: Border.all(color: const Color(0xFF38BDF8), width: 2.5),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
                             ),
                           ),
                         ),
