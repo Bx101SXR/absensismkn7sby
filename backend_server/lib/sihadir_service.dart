@@ -168,6 +168,30 @@ class SihadirService {
     return tok;
   }
 
+  // ---- QR per kelas (agar beberapa guru/kelas tidak saling mengganggu) ----
+  String _qrKey(String kelas) => 'qr_token::${kelas.trim()}';
+
+  /// Token QR milik satu kelas. Dibuat otomatis bila belum ada.
+  Future<String> ensureClassQrToken(String kelas) async {
+    final k = kelas.trim();
+    if (k.isEmpty) return ensureQrToken();
+    var tok = await getSetting(_qrKey(k));
+    if (tok.isEmpty) {
+      tok = 'SIHADIR-${const Uuid().v4().replaceAll('-', '').substring(0, 16)}';
+      await setSetting(_qrKey(k), tok);
+    }
+    return tok;
+  }
+
+  /// Ganti token QR satu kelas (dipanggil tiap absen sukses & saat guru minta refresh).
+  Future<String> regenerateClassQrToken(String kelas) async {
+    final k = kelas.trim();
+    if (k.isEmpty) return regenerateQrToken();
+    final tok = 'SIHADIR-${const Uuid().v4().replaceAll('-', '').substring(0, 16)}';
+    await setSetting(_qrKey(k), tok);
+    return tok;
+  }
+
   // ---------------- Seed ----------------
 
   Future<void> seed() async {
@@ -326,6 +350,7 @@ class SihadirService {
         'name': u['name'],
         'role': u['role'],
         'jurusan': u['jurusan'],
+        'kelas': u['kelas'],
       };
 
   Future<ApiResult> resetRequest(String username) async {
@@ -964,8 +989,8 @@ class SihadirService {
     final n = now();
     final today = _fmtDate(n);
 
-    // 1. Validasi QR
-    final validQr = await ensureQrToken();
+    // 1. Validasi QR (per kelas siswa → QR kelas lain tidak berlaku)
+    final validQr = await ensureClassQrToken((s['kelas'] ?? '').toString());
     if (qr.trim().isEmpty || qr.trim() != validQr) {
       await _logReject(s, deviceId, 'QR tidak valid / kedaluwarsa', lat: geo?.lat, lng: geo?.lng);
       return ApiResult.fail('QR Code tidak valid atau sudah kedaluwarsa.', {'result': 'Ditolak'});
@@ -1067,7 +1092,7 @@ class SihadirService {
         final msg =
             "[SIHADIR] ${s['name']} (${s['kelas']}) telah PULANG pukul ${timeStr.substring(0, 5)} WIB.";
         _enqueueNotif(s, 'Pulang', msg);
-        await regenerateQrToken();
+        await regenerateClassQrToken((s['kelas'] ?? '').toString());
         return ApiResult.success({
           'result': 'Pulang',
           'status': 'Pulang',
@@ -1132,9 +1157,9 @@ class SihadirService {
       );
     }
 
-    // 5. Putar QR token otomatis setelah digunakan 1 siswa
-    //    (data siswa per kelas/jurusan tidak ikut berubah).
-    await regenerateQrToken();
+    // 5. Putar QR token kelas ini setelah dipakai 1 siswa
+    //    (token kelas lain tidak terpengaruh → guru lain tidak bentrok).
+    await regenerateClassQrToken((s['kelas'] ?? '').toString());
 
     return ApiResult.success({
       'result': status,

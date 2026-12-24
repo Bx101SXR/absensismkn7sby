@@ -137,6 +137,7 @@ class _DashboardShellState extends State<DashboardShell> {
         ('rekap', Icons.dashboard_rounded, 'Dashboard & Rekap'),
         ('izin', Icons.event_note_rounded, 'Izin & Sakit'),
       ],
+      if (role == 'guru' || role == 'admin') ('qr', Icons.qr_code_2_rounded, 'QR Absen'),
       if (role == 'admin') ...[
         ('master', Icons.people_alt_rounded, 'Data Master'),
         ('pengaturan', Icons.settings_rounded, 'Pengaturan & QR'),
@@ -311,6 +312,7 @@ class _DashboardShellState extends State<DashboardShell> {
                 Expanded(
                   child: switch (_route) {
                     'rekap' => _RekapPage(api: _api, role: role),
+                    'qr' => _QrPage(api: _api, user: _user!),
                     'izin' => _IzinPage(api: _api),
                     'master' => _MasterPage(api: _api),
                     'pengaturan' => _PengaturanPage(api: _api),
@@ -981,6 +983,194 @@ class _IzinPageState extends State<_IzinPage> {
 // ============================================================================
 // 4. DATA MASTER PAGE (Full Tabs: Siswa, Kelas, Pengguna + Search + CRUD)
 // ============================================================================
+// ============================================================================
+// QR ABSEN PER KELAS (guru terkunci ke kelasnya; admin memilih kelas)
+// ============================================================================
+class _QrPage extends StatefulWidget {
+  final DashboardApi api;
+  final Map<String, dynamic> user;
+  const _QrPage({required this.api, required this.user});
+
+  @override
+  State<_QrPage> createState() => _QrPageState();
+}
+
+class _QrPageState extends State<_QrPage> {
+  Timer? _timer;
+  String _token = '';
+  String _kelas = '';
+  String _msg = '';
+  bool _loading = true;
+  List<String> _kelasOpts = [];
+
+  bool get _isAdmin => (widget.user['role']?.toString() ?? '') == 'admin';
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _poll());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _init() async {
+    if (_isAdmin) {
+      try {
+        final r = await widget.api.getJson('/api/rekap');
+        _kelasOpts = List<String>.from(r['kelas'] as List? ?? []);
+        if (_kelasOpts.isNotEmpty) _kelas = _kelasOpts.first;
+      } catch (_) {}
+    } else {
+      _kelas = widget.user['kelas']?.toString() ?? '';
+    }
+    await _poll();
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _poll() async {
+    try {
+      final r = _isAdmin
+          ? await widget.api.getJson('/api/admin/qr?kelas=${Uri.encodeQueryComponent(_kelas)}')
+          : await widget.api.getJson('/api/guru/qr');
+      final tok = r['qr_token']?.toString() ?? '';
+      final k = r['kelas']?.toString() ?? _kelas;
+      final ok = r['ok'] != false;
+      if (mounted) {
+        setState(() {
+          _msg = ok ? '' : (r['message']?.toString() ?? 'Gagal memuat QR');
+          if (tok.isNotEmpty) _token = tok;
+          if (k.isNotEmpty) _kelas = k;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _regenerate() async {
+    try {
+      final r = _isAdmin
+          ? await widget.api.postJson('/api/admin/qr/regenerate', {'kelas': _kelas})
+          : await widget.api.postJson('/api/guru/qr/regenerate', {});
+      final tok = r['qr_token']?.toString() ?? '';
+      if (mounted && tok.isNotEmpty) setState(() => _token = tok);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+
+    // Guru tanpa kelas / pesan error dari server.
+    if (!_isAdmin && _kelas.isEmpty || (_msg.isNotEmpty && _token.isEmpty)) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.info_outline, size: 48, color: _C.warn),
+              const SizedBox(height: 12),
+              Text(
+                _msg.isNotEmpty
+                    ? _msg
+                    : 'Akun Anda belum ditautkan ke kelas. Minta admin mengatur kelas Anda di menu Data Master → Pengguna & Peran.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 15),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('QR Absen Kelas',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  const Text('Tampilkan ke siswa untuk dipindai saat absen',
+                      style: TextStyle(color: Colors.grey)),
+                  const SizedBox(height: 16),
+                  if (_isAdmin)
+                    DropdownButtonFormField<String>(
+                      value: _kelasOpts.contains(_kelas) ? _kelas : null,
+                      decoration: const InputDecoration(
+                        labelText: 'Pilih Kelas',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: _kelasOpts
+                          .map((k) => DropdownMenuItem(value: k, child: Text(k)))
+                          .toList(),
+                      onChanged: (v) async {
+                        if (v == null) return;
+                        setState(() {
+                          _kelas = v;
+                          _token = '';
+                        });
+                        await _poll();
+                      },
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: _C.primary.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text('Kelas: $_kelas',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                    ),
+                  const SizedBox(height: 20),
+                  if (_token.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      color: Colors.white,
+                      child: QrImageView(data: _token, size: 240, backgroundColor: Colors.white),
+                    )
+                  else
+                    const SizedBox(
+                      height: 240,
+                      child: Center(child: Text('QR belum tersedia')),
+                    ),
+                  const SizedBox(height: 16),
+                  Text('Kelas $_kelas',
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'QR berganti otomatis tiap siswa berhasil absen. Kelas lain punya QR sendiri, jadi tidak saling mengganggu.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 16),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Perbarui QR manual'),
+                    onPressed: _regenerate,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MasterPage extends StatefulWidget {
   final DashboardApi api;
   const _MasterPage({required this.api});
@@ -1105,6 +1295,104 @@ class _MasterPageState extends State<_MasterPage> with SingleTickerProviderState
             child: const Text('Simpan'),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _addUserDialog([Map<String, dynamic>? ex]) async {
+    final uname = TextEditingController(text: ex?['username']?.toString() ?? '');
+    final name = TextEditingController(text: ex?['name']?.toString() ?? '');
+    final jur = TextEditingController(text: ex?['jurusan']?.toString() ?? '');
+    final kelas = TextEditingController(text: ex?['kelas']?.toString() ?? '');
+    final pw = TextEditingController();
+    var role = (ex?['role']?.toString() ?? 'guru');
+    if (!['guru', 'bk', 'admin'].contains(role)) role = 'guru';
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text(ex == null ? 'Tambah Pengguna' : 'Edit Pengguna'),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: uname,
+                  enabled: ex == null,
+                  decoration: const InputDecoration(labelText: 'Username', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: name, decoration: const InputDecoration(labelText: 'Nama Lengkap', border: OutlineInputBorder())),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: role,
+                  decoration: const InputDecoration(labelText: 'Peran', border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: 'guru', child: Text('Guru')),
+                    DropdownMenuItem(value: 'bk', child: Text('BK')),
+                    DropdownMenuItem(value: 'admin', child: Text('Admin')),
+                  ],
+                  onChanged: (v) => setD(() => role = v ?? 'guru'),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: jur, decoration: const InputDecoration(labelText: 'Jurusan (untuk guru/BK)', border: OutlineInputBorder())),
+                if (role == 'guru') ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: kelas,
+                    decoration: const InputDecoration(
+                      labelText: 'Kelas yang diabsen (wajib untuk QR)',
+                      hintText: 'mis. XI TAV 1',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                TextField(
+                  controller: pw,
+                  obscureText: true,
+                  decoration: InputDecoration(
+                    labelText: ex == null ? 'Kata Sandi (min. 6)' : 'Kata Sandi baru (kosongkan bila tetap)',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+            FilledButton(
+              onPressed: () async {
+                final data = <String, dynamic>{
+                  'name': name.text,
+                  'role': role,
+                  'jurusan': jur.text,
+                  'kelas': role == 'guru' ? kelas.text.trim() : '',
+                };
+                if (pw.text.isNotEmpty) data['password'] = pw.text;
+                String? err;
+                if (ex == null) {
+                  data['username'] = uname.text;
+                  final r = await widget.api.postJson('/api/admin/users', data);
+                  if (r['ok'] == false) err = r['message']?.toString();
+                } else {
+                  final r = await widget.api.putJson('/api/admin/users/${ex['id']}', data);
+                  if (r['ok'] == false) err = r['message']?.toString();
+                }
+                if (!ctx.mounted) return;
+                if (err != null) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(err)));
+                  return;
+                }
+                Navigator.pop(ctx);
+                _loadAll();
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1276,17 +1564,57 @@ class _MasterPageState extends State<_MasterPage> with SingleTickerProviderState
                             ),
                           ],
                         ),
-                        ListView.separated(
-                          itemCount: _users.length,
-                          separatorBuilder: (_, __) => const Divider(height: 1),
-                          itemBuilder: (_, i) {
-                            final u = _users[i];
-                            return ListTile(
-                              leading: const CircleAvatar(child: Icon(Icons.person)),
-                              title: Text('${u['username']} · ${u['name']}'),
-                              subtitle: Text('Peran: ${u['role']}${u['jurusan'] != null && u['jurusan'].toString().isNotEmpty ? ' · ${u['jurusan']}' : ''}'),
-                            );
-                          },
+                        Column(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: FilledButton.icon(
+                                  icon: const Icon(Icons.person_add),
+                                  label: const Text('Tambah Pengguna'),
+                                  onPressed: () => _addUserDialog(),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: ListView.separated(
+                                itemCount: _users.length,
+                                separatorBuilder: (_, __) => const Divider(height: 1),
+                                itemBuilder: (_, i) {
+                                  final u = _users[i];
+                                  final isGuru = u['role']?.toString() == 'guru';
+                                  final kelas = u['kelas']?.toString() ?? '';
+                                  final sub = StringBuffer('Peran: ${u['role']}');
+                                  if ((u['jurusan']?.toString() ?? '').isNotEmpty) sub.write(' · ${u['jurusan']}');
+                                  if (isGuru) sub.write(kelas.isEmpty ? ' · ⚠ kelas belum diset' : ' · Kelas: $kelas');
+                                  return ListTile(
+                                    leading: const CircleAvatar(child: Icon(Icons.person)),
+                                    title: Text('${u['username']} · ${u['name']}'),
+                                    subtitle: Text(sub.toString()),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          tooltip: 'Edit',
+                                          icon: const Icon(Icons.edit, size: 18),
+                                          onPressed: () => _addUserDialog(u),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Hapus',
+                                          icon: const Icon(Icons.delete, size: 18, color: _C.err),
+                                          onPressed: () async {
+                                            await widget.api.deleteJson('/api/admin/users/${u['id']}');
+                                            _loadAll();
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -1310,8 +1638,6 @@ class _PengaturanPage extends StatefulWidget {
 }
 
 class _PengaturanPageState extends State<_PengaturanPage> {
-  Timer? _qrTimer;
-  String _qrToken = '';
   String _activeNode = '';
   List<Map<String, dynamic>> _nodes = [];
   final _schoolCtrl = TextEditingController();
@@ -1335,12 +1661,10 @@ class _PengaturanPageState extends State<_PengaturanPage> {
   void initState() {
     super.initState();
     _load();
-    _qrTimer = Timer.periodic(const Duration(seconds: 3), (_) => _pollQr());
   }
 
   @override
   void dispose() {
-    _qrTimer?.cancel();
     _schoolCtrl.dispose();
     _latCtrl.dispose();
     _lngCtrl.dispose();
@@ -1356,16 +1680,6 @@ class _PengaturanPageState extends State<_PengaturanPage> {
     _sbUrlCtrl.dispose();
     _sbKeyCtrl.dispose();
     super.dispose();
-  }
-
-  Future<void> _pollQr() async {
-    try {
-      final r = await widget.api.getJson('/api/admin/qr');
-      final tok = r['qr_token']?.toString() ?? '';
-      if (mounted && tok.isNotEmpty && tok != _qrToken) {
-        setState(() => _qrToken = tok);
-      }
-    } catch (_) {}
   }
 
   Future<void> _load() async {
@@ -1390,7 +1704,6 @@ class _PengaturanPageState extends State<_PengaturanPage> {
       _waTokenCtrl.text = p['wa_gateway_token']?.toString() ?? '';
       _sbUrlCtrl.text = p['supabase_url']?.toString() ?? '';
       _sbKeyCtrl.text = p['supabase_key']?.toString() ?? '';
-      _qrToken = p['qr_token']?.toString() ?? '';
       _activeNode = db['active']?.toString() ?? '';
       _nodes = List<Map<String, dynamic>>.from(db['nodes'] as List? ?? []);
       _holidays = List<Map<String, dynamic>>.from(hol['holidays'] as List? ?? []);
@@ -1536,30 +1849,19 @@ class _PengaturanPageState extends State<_PengaturanPage> {
 
           final right = Column(
             children: [
-              Card(
+              const Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.all(20),
                   child: Column(
                     children: [
-                      const Text('QR Code Absensi Sekolah', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Otomatis berganti setelah dipakai 1 siswa (refresh tiap 3 detik)',
+                      Icon(Icons.qr_code_2_rounded, size: 36, color: _C.primary),
+                      SizedBox(height: 8),
+                      Text('QR Absen Sekarang Per Kelas', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      SizedBox(height: 6),
+                      Text(
+                        'QR absen kini dibuat per kelas supaya beberapa guru dapat mengabsen bersamaan tanpa bentrok. Buka menu "QR Absen" di kiri, lalu pilih kelas untuk menampilkan QR-nya.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: _C.muted),
-                      ),
-                      const SizedBox(height: 12),
-                      if (_qrToken.isNotEmpty) QrImageView(data: _qrToken, size: 190, backgroundColor: Colors.white),
-                      const SizedBox(height: 8),
-                      SelectableText(_qrToken, style: const TextStyle(fontSize: 12, color: _C.muted)),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        icon: const Icon(Icons.refresh, size: 18),
-                        label: const Text('Buat Ulang QR'),
-                        onPressed: () async {
-                          await widget.api.postJson('/api/admin/qr/regenerate', {});
-                          _load();
-                        },
+                        style: TextStyle(fontSize: 12.5, color: _C.muted),
                       ),
                     ],
                   ),

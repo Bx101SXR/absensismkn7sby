@@ -10,7 +10,7 @@ import 'supabase_client.dart';
 const List<String> kStoreNodes = ['lokal', 'cloud1', 'cloud2', 'cloud3', 'cloud4'];
 
 const Map<String, List<String>> kStoreSchema = {
-  'users': ['username', 'pw_hash', 'role', 'jurusan', 'name', 'phone', 'student_id', 'active'],
+  'users': ['username', 'pw_hash', 'role', 'jurusan', 'kelas', 'name', 'phone', 'student_id', 'active'],
   'kelas': ['name', 'jurusan', 'active'],
   'students': [
     'nis', 'name', 'kelas', 'jurusan', 'absen_no', 'wali_name', 'wali_phone',
