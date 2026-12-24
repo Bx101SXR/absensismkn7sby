@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sihadir_backend/server_handler.dart';
@@ -16,6 +17,21 @@ Future<void> main() async {
     print('[SIHADIR] PERINGATAN: MODE DEMO aktif — jangan gunakan di produksi.');
   }
   final handler = SihadirHttpHandler(service);
+
+  // Auto-hapus log & audit (rejections + notifs) yang lebih tua dari 1 hari.
+  // Dijalankan sekali saat start, lalu tiap 6 jam, agar halaman Log & Audit
+  // hanya menyimpan maksimal ~1 hari terakhir.
+  Future<void> purgeLogs() async {
+    try {
+      final n = await service.purgeOldLogs(const Duration(days: 1));
+      if (n > 0) print('[SIHADIR] Auto-hapus log: $n baris lama dibersihkan.');
+    } catch (e) {
+      stderr.writeln('[SIHADIR] Gagal auto-hapus log: $e');
+    }
+  }
+
+  await purgeLogs();
+  Timer.periodic(const Duration(hours: 6), (_) => purgeLogs());
 
   final certPath = Platform.environment['SSL_CERT'];
   final keyPath = Platform.environment['SSL_KEY'];

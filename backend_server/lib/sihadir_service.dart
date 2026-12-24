@@ -1976,6 +1976,27 @@ class SihadirService {
     }
   }
 
+  /// Hapus otomatis log & audit (tabel `rejections` dan `notifs`) yang lebih
+  /// tua dari [keep] (default 1 hari). Memakai soft-delete lewat store sehingga
+  /// perubahan ter-mirror konsisten ke Supabase dan tidak muncul kembali.
+  /// Perbandingan dilakukan atas string ISO8601 berformat sama (termasuk offset
+  /// +07:00), sehingga urutan leksikografis = urutan kronologis dan bebas dari
+  /// masalah zona waktu. Mengembalikan jumlah baris yang dihapus.
+  Future<int> purgeOldLogs([Duration keep = const Duration(days: 1)]) async {
+    final cutoff = _fmtIso(now().subtract(keep));
+    var removed = 0;
+    for (final table in const ['rejections', 'notifs']) {
+      for (final r in await store.query(table)) {
+        final ts = r['ts']?.toString() ?? '';
+        if (ts.isNotEmpty && ts.compareTo(cutoff) < 0) {
+          await store.delete(table, r['id'] as String);
+          removed++;
+        }
+      }
+    }
+    return removed;
+  }
+
   Future<({List<Map<String, dynamic>> rejections, List<Map<String, dynamic>> notifs})> getLogs() async {
     final studs = await store.query('students');
     final studNames = {for (final s in studs) s['id']: s['name']};
