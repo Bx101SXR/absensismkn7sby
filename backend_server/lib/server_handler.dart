@@ -423,13 +423,54 @@ class SihadirHttpHandler {
       if (method == 'GET' && path == '/api/admin/qr') {
         final u = await _requireAuth(req, res, ['admin']);
         if (u == null) return;
-        return _json(res, 200, {'ok': true, 'qr_token': await service.ensureQrToken()});
+        final kelas = (req.uri.queryParameters['kelas'] ?? '').trim();
+        final tok = kelas.isEmpty
+            ? await service.ensureQrToken()
+            : await service.ensureClassQrToken(kelas);
+        return _json(res, 200, {'ok': true, 'qr_token': tok, 'kelas': kelas});
       }
       if (method == 'POST' && path == '/api/admin/qr/regenerate') {
         final u = await _requireAuth(req, res, ['admin']);
         if (u == null) return;
-        final tok = await service.regenerateQrToken();
-        return _json(res, 200, {'ok': true, 'qr_token': tok});
+        final d = await _readJson(req);
+        final kelas = (d['kelas']?.toString() ?? '').trim();
+        final tok = kelas.isEmpty
+            ? await service.regenerateQrToken()
+            : await service.regenerateClassQrToken(kelas);
+        return _json(res, 200, {'ok': true, 'qr_token': tok, 'kelas': kelas});
+      }
+      // QR untuk guru: terkunci ke kelas yang ditugaskan admin (users.kelas).
+      if (method == 'GET' && path == '/api/guru/qr') {
+        final u = await _requireAuth(req, res, ['guru', 'admin']);
+        if (u == null) return;
+        final kelas = (u['kelas']?.toString() ?? '').trim();
+        if (kelas.isEmpty) {
+          return _json(res, 400, {
+            'ok': false,
+            'message': 'Akun Anda belum ditautkan ke kelas. Minta admin mengatur kelas Anda.',
+          });
+        }
+        return _json(res, 200, {
+          'ok': true,
+          'qr_token': await service.ensureClassQrToken(kelas),
+          'kelas': kelas,
+        });
+      }
+      if (method == 'POST' && path == '/api/guru/qr/regenerate') {
+        final u = await _requireAuth(req, res, ['guru', 'admin']);
+        if (u == null) return;
+        final kelas = (u['kelas']?.toString() ?? '').trim();
+        if (kelas.isEmpty) {
+          return _json(res, 400, {
+            'ok': false,
+            'message': 'Akun Anda belum ditautkan ke kelas. Minta admin mengatur kelas Anda.',
+          });
+        }
+        return _json(res, 200, {
+          'ok': true,
+          'qr_token': await service.regenerateClassQrToken(kelas),
+          'kelas': kelas,
+        });
       }
 
       // ---------- OpenWA Session Management ----------
