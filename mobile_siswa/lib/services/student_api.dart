@@ -47,7 +47,11 @@ class StudentApi {
     return jsonDecode(resp.body) as Map<String, dynamic>;
   }
 
-  Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> _post(
+    String path,
+    Map<String, dynamic> body, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
     final base = await getBaseUrl();
     final resp = await client
         .post(
@@ -55,7 +59,7 @@ class StudentApi {
           headers: {'Content-Type': 'application/json'},
           body: jsonEncode(body),
         )
-        .timeout(const Duration(seconds: 5));
+        .timeout(timeout);
     return jsonDecode(resp.body) as Map<String, dynamic>;
   }
 
@@ -138,13 +142,20 @@ class StudentApi {
     required String type,
     required String date,
     required String reason,
+    String? imageB64,
   }) =>
-      _post('/api/izin/ajukan', {
-        'device_id': deviceId,
-        'type': type,
-        'date': date,
-        'reason': reason,
-      });
+      _post(
+        '/api/izin/ajukan',
+        {
+          'device_id': deviceId,
+          'type': type,
+          'date': date,
+          'reason': reason,
+          if (imageB64 != null && imageB64.isNotEmpty) 'image_b64': imageB64,
+        },
+        // Unggah gambar surat bisa butuh waktu lebih lama.
+        timeout: const Duration(seconds: 30),
+      );
 
   Future<List<Map<String, dynamic>>> getMyIzin(String deviceId) async {
     final r = await _post('/api/izin/saya', {'device_id': deviceId});

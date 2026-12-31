@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'services/student_api.dart';
 
@@ -62,6 +64,7 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
   String _izinType = 'Izin';
   final _izinDateCtrl = TextEditingController();
   final _izinReasonCtrl = TextEditingController();
+  Uint8List? _suratBytes; // gambar surat sakit (opsional, hanya untuk Sakit)
   List<Map<String, dynamic>> _myIzin = [];
   List<Map<String, dynamic>> _myHistory = [];
 
@@ -146,7 +149,7 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
     final pw = _pwCtrl.text;
     if (nisn.isEmpty || pw.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Masukkan NISN dan password'), backgroundColor: Colors.red),
+        const SnackBar(content: Text('Masukkan NISN/No. HP dan password'), backgroundColor: Colors.red),
       );
       return;
     }
@@ -167,6 +170,60 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(res['message']?.toString() ?? 'Gagal masuk'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  /// Pilih gambar surat sakit dari kamera atau galeri (maks 2 MB).
+  Future<void> _pickSurat() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Ambil Foto'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Pilih dari Galeri'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null) return;
+    try {
+      final picker = ImagePicker();
+      final xf = await picker.pickImage(
+        source: source,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 85,
+      );
+      if (xf == null) return;
+      final bytes = await xf.readAsBytes();
+      if (bytes.length > 2 * 1024 * 1024) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Ukuran gambar melebihi 2 MB. Coba foto ulang atau pilih gambar lain.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+      setState(() {
+        _suratBytes = bytes;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memuat gambar: $e'), backgroundColor: Colors.red),
       );
     }
   }
@@ -372,17 +429,17 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                 const Text('Login Siswa', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 6),
                 const Text(
-                  'Masuk dengan NISN dan password. Password awal = NISN kamu — segera ganti setelah masuk.',
+                  'Masuk dengan NISN atau No. HP/WA, lalu password. Password awal = NISN kamu — segera ganti setelah masuk.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
                 ),
                 const SizedBox(height: 18),
                 TextField(
                   controller: _nisCtrl,
-                  keyboardType: TextInputType.number,
+                  keyboardType: TextInputType.text,
                   decoration: const InputDecoration(
-                    labelText: 'NISN',
-                    helperText: 'Nomor Induk Siswa Nasional',
+                    labelText: 'NISN / No. HP',
+                    helperText: 'Nomor Induk Siswa Nasional atau No. HP/WA kamu',
                     border: OutlineInputBorder(),
                   ),
                 ),
@@ -759,7 +816,12 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                     DropdownMenuItem(value: 'Izin', child: Text('Izin')),
                     DropdownMenuItem(value: 'Sakit', child: Text('Sakit')),
                   ],
-                  onChanged: (v) => setState(() => _izinType = v ?? 'Izin'),
+                  onChanged: (v) => setState(() {
+                    _izinType = v ?? 'Izin';
+                    if (_izinType != 'Sakit') {
+                      _suratBytes = null;
+                    }
+                  }),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -771,6 +833,47 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                   controller: _izinReasonCtrl,
                   decoration: const InputDecoration(labelText: 'Alasan', border: OutlineInputBorder()),
                 ),
+                if (_izinType == 'Sakit') ...[
+                  const SizedBox(height: 14),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Surat Keterangan Sakit (opsional)',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Foto surat dokter/keterangan sakit (JPG/PNG, maks 2 MB).',
+                        style: TextStyle(color: Color(0xFF64748B), fontSize: 12)),
+                  ),
+                  const SizedBox(height: 8),
+                  if (_suratBytes != null)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.memory(_suratBytes!, height: 160, fit: BoxFit.cover),
+                    ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _pickSurat,
+                          icon: const Icon(Icons.photo_camera_back_outlined, size: 18),
+                          label: Text(_suratBytes == null ? 'Pilih / Foto Surat' : 'Ganti Gambar'),
+                        ),
+                      ),
+                      if (_suratBytes != null) ...[
+                        const SizedBox(width: 8),
+                        IconButton(
+                          tooltip: 'Hapus gambar',
+                          onPressed: () => setState(() {
+                            _suratBytes = null;
+                          }),
+                          icon: const Icon(Icons.delete_outline, color: Colors.red),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 10),
                 FilledButton(
                   onPressed: () async {
@@ -779,11 +882,20 @@ class _SiswaHomePageState extends State<SiswaHomePage> {
                       type: _izinType,
                       date: _izinDateCtrl.text,
                       reason: _izinReasonCtrl.text,
+                      imageB64: (_izinType == 'Sakit' && _suratBytes != null)
+                          ? base64Encode(_suratBytes!)
+                          : null,
                     );
                     if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(content: Text(res['message']?.toString() ?? '')),
                     );
+                    if (res['ok'] == true) {
+                      setState(() {
+                        _suratBytes = null;
+                        _izinReasonCtrl.clear();
+                      });
+                    }
                     final list = await _api.getMyIzin(_deviceId);
                     setState(() => _myIzin = list);
                   },

@@ -232,6 +232,7 @@ class SihadirHttpHandler {
           type: d['type']?.toString() ?? '',
           date: d['date']?.toString() ?? '',
           reason: d['reason']?.toString() ?? '',
+          imageB64: d['image_b64']?.toString(),
         );
         return _json(res, r.ok ? 200 : 400, {'ok': r.ok, 'message': r.message});
       }
@@ -244,6 +245,16 @@ class SihadirHttpHandler {
         final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
         if (u == null) return;
         return _json(res, 200, {'ok': true, 'izin': await service.listLeavesForUser(u)});
+      }
+      if (method == 'GET' && path.startsWith('/api/izin/') && path.endsWith('/surat')) {
+        final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
+        if (u == null) return;
+        final id = path.substring('/api/izin/'.length, path.length - '/surat'.length);
+        final att = await service.getLeaveAttachment(u, id);
+        if (att == null) {
+          return _json(res, 404, {'ok': false, 'message': 'Surat tidak ditemukan'});
+        }
+        return _bytes(res, 200, att.bytes, att.mime, 'surat-$id.jpg');
       }
       if (method == 'POST' && path == '/api/izin/staff') {
         final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
