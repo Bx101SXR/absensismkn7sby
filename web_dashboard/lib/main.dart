@@ -903,6 +903,69 @@ class _IzinPageState extends State<_IzinPage> {
     });
   }
 
+  Future<void> _viewSurat(String id, bool canDownload) async {
+    try {
+      final bytes = await widget.api.getBytes('/api/izin/$id/surat');
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Surat Keterangan Sakit', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: InteractiveViewer(
+                    child: Image.memory(
+                      bytes,
+                      errorBuilder: (_, __, ___) => const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('Gambar tidak dapat ditampilkan.'),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (canDownload)
+                      TextButton.icon(
+                        onPressed: () => _downloadSurat(id),
+                        icon: const Icon(Icons.download, size: 18),
+                        label: const Text('Unduh'),
+                      ),
+                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tutup')),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal memuat surat: $e')));
+    }
+  }
+
+  Future<void> _downloadSurat(String id) async {
+    try {
+      final bytes = await widget.api.getBytes('/api/izin/$id/surat');
+      await FilePicker.platform.saveFile(
+        dialogTitle: 'Simpan Bukti Surat Sakit',
+        fileName: 'surat-sakit-$id.jpg',
+        bytes: bytes,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal mengunduh: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
@@ -936,6 +999,7 @@ class _IzinPageState extends State<_IzinPage> {
                       DataColumn(label: Text('Jenis')),
                       DataColumn(label: Text('Alasan')),
                       DataColumn(label: Text('Status')),
+                      DataColumn(label: Text('Surat')),
                       DataColumn(label: Text('Aksi')),
                     ],
                     rows: _items.map((r) {
@@ -947,6 +1011,27 @@ class _IzinPageState extends State<_IzinPage> {
                         DataCell(Text(r['type'].toString())),
                         DataCell(Text(r['reason']?.toString() ?? '-')),
                         DataCell(_StatusPill(r['status'].toString())),
+                        DataCell(
+                          (r['type'] == 'Sakit' && r['has_attachment'] == true)
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextButton(
+                                      onPressed: () => _viewSurat(
+                                          r['id'].toString(), r['status'] == 'Disetujui'),
+                                      child: const Text('Lihat'),
+                                    ),
+                                    if (r['status'] == 'Disetujui')
+                                      IconButton(
+                                        tooltip: 'Unduh bukti',
+                                        iconSize: 18,
+                                        onPressed: () => _downloadSurat(r['id'].toString()),
+                                        icon: const Icon(Icons.download),
+                                      ),
+                                  ],
+                                )
+                              : const Text('-'),
+                        ),
                         DataCell(pending
                             ? Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -1214,6 +1299,7 @@ class _MasterPageState extends State<_MasterPage> with SingleTickerProviderState
     final kelas = TextEditingController(text: ex?['kelas']?.toString() ?? '');
     final jur = TextEditingController(text: ex?['jurusan']?.toString() ?? '');
     final absen = TextEditingController(text: ex?['absen_no']?.toString() ?? '');
+    final phone = TextEditingController(text: ex?['phone']?.toString() ?? '');
     final waliHp = TextEditingController(text: ex?['wali_phone']?.toString() ?? '');
 
     await showDialog<void>(
@@ -1235,6 +1321,16 @@ class _MasterPageState extends State<_MasterPage> with SingleTickerProviderState
               const SizedBox(height: 8),
               TextField(controller: absen, decoration: const InputDecoration(labelText: 'No. Absen', border: OutlineInputBorder())),
               const SizedBox(height: 8),
+              TextField(
+                controller: phone,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'No. HP Siswa (untuk login)',
+                  helperText: 'Opsional. Siswa bisa login pakai NIS atau nomor ini.',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
               TextField(controller: waliHp, decoration: const InputDecoration(labelText: 'No. WA Wali', border: OutlineInputBorder())),
             ],
           ),
@@ -1249,6 +1345,7 @@ class _MasterPageState extends State<_MasterPage> with SingleTickerProviderState
                 'kelas': kelas.text,
                 'jurusan': jur.text,
                 'absen_no': absen.text,
+                'phone': phone.text,
                 'wali_phone': waliHp.text,
               };
               if (ex == null) {

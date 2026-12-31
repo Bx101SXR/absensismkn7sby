@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:uuid/uuid.dart';
 import 'package:excel/excel.dart' as xl;
+import 'package:image/image.dart' as img;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:pdf/pdf.dart';
@@ -69,11 +70,18 @@ class SihadirService {
   String? _sessionToken;
   Map<String, dynamic>? _currentUser;
 
+  /// Direktori data dasar (untuk menyimpan berkas, mis. surat sakit).
+  /// Diisi oleh [openAt]; kosong pada konstruksi langsung (mis. pengujian).
+  String baseDir = '';
+
   SihadirService({
     required this.store,
     required this.crypto,
     this.demoMode = false,
   });
+
+  /// Direktori penyimpanan berkas lampiran surat sakit.
+  Directory get _leaveDir => Directory(p.join(baseDir, 'leaves'));
 
   static Future<SihadirService> openAt(
     String baseDir, {
@@ -86,6 +94,7 @@ class SihadirService {
       crypto: crypto,
     );
     final svc = SihadirService(store: store, crypto: crypto, demoMode: demoMode);
+    svc.baseDir = baseDir;
     if (autoSyncSupabase) {
       try {
         await svc.initSupabaseSync();
@@ -856,18 +865,21 @@ class SihadirService {
       return ApiResult.fail('Terlalu banyak percobaan. Coba lagi 10 menit lagi.');
     }
 
+    // Identitas login bisa berupa NISN (kolom `nis`) ATAU No. HP/WA siswa
+    // (kolom `phone`, diisi admin). Password tetap sama.
     final s = await store.one(
       'students',
-      where: "nis = ? AND active != '0'",
-      params: [id],
+      where: "(nis = ? OR phone = ?) AND active != '0'",
+      params: [id, id],
     );
     // Verifikasi password. Pesan gagal dibuat seragam (anti-enumerasi) agar
     // tidak bisa dipakai menebak NISN mana yang terdaftar.
+    final nisDefault = s?['nis']?.toString() ?? '';
     var ok = false;
     final stored = s?['pw_hash']?.toString();
     if (s != null && s['deleted'] != 1) {
       if (stored == null || stored.isEmpty) {
-        ok = pw == id; // belum pernah set password → default = NISN
+        ok = pw == nisDefault; // belum pernah set password → default = NISN
       } else {
         ok = CryptoUtils.verifyPassword(pw, stored);
       }
@@ -892,7 +904,7 @@ class SihadirService {
     };
     // Simpan hash dari password default agar login berikutnya konsisten.
     if (stored == null || stored.isEmpty) {
-      changes['pw_hash'] = CryptoUtils.hashPassword(id);
+      changes['pw_hash'] = CryptoUtils.hashPassword(nisDefault);
     }
     await store.update('students', s!['id'] as String, changes);
 
@@ -1185,11 +1197,15 @@ class SihadirService {
 
   // ---------------- Izin & Sakit (FR-06) ----------------
 
+  /// Batas ukuran gambar surat sakit yang diunggah (2 MB, sebelum kompres).
+  static const int kMaxSuratBytes = 2 * 1024 * 1024;
+
   Future<ApiResult> submitLeave({
     required String deviceId,
     required String type,
     required String date,
     required String reason,
+    String? imageB64,
   }) async {
     final s = await studentByDevice(deviceId);
     if (s == null) return ApiResult.fail('Perangkat belum terdaftar');
@@ -1202,14 +1218,83 @@ class SihadirService {
     );
     if (dup != null) return ApiResult.fail('Pengajuan untuk tanggal ini sudah ada');
 
+    // Surat keterangan sakit (opsional, hanya untuk jenis "Sakit").
+    String attachment = '';
+    if (type == 'Sakit' && imageB64 != null && imageB64.trim().isNotEmpty) {
+      final saved = await _saveSuratImage(imageB64);
+      if (saved.error != null) return ApiResult.fail(saved.error!);
+      attachment = saved.filename ?? '';
+    }
+
     await store.put('leaves', {
       'student_id': s['id'],
       'date': d,
       'type': type,
       'reason': reason.length > 300 ? reason.substring(0, 300) : reason,
       'status': 'Menunggu',
+      if (attachment.isNotEmpty) 'attachment': attachment,
     });
     return ApiResult.success({}, 'Pengajuan terkirim, menunggu persetujuan guru.');
+  }
+
+  /// Decode base64 gambar (JPG/PNG), batasi ukuran, kecilkan & kompres ke JPEG,
+  /// lalu simpan ke `<baseDir>/leaves/<uuid>.jpg`. Mengembalikan nama berkas
+  /// atau pesan error.
+  Future<({String? filename, String? error})> _saveSuratImage(String b64) async {
+    Uint8List raw;
+    try {
+      var s = b64.trim();
+      final comma = s.indexOf(',');
+      if (s.startsWith('data:') && comma != -1) s = s.substring(comma + 1);
+      raw = base64Decode(s);
+    } catch (_) {
+      return (filename: null, error: 'Gambar tidak valid.');
+    }
+    if (raw.length > kMaxSuratBytes) {
+      return (filename: null, error: 'Ukuran gambar maksimal 2 MB.');
+    }
+    img.Image? decoded;
+    try {
+      decoded = img.decodeImage(raw);
+    } catch (_) {
+      decoded = null;
+    }
+    if (decoded == null) {
+      return (filename: null, error: 'Format gambar tidak didukung (gunakan JPG atau PNG).');
+    }
+    // Kecilkan bila terlalu besar (sisi terpanjang maks 1600 px) lalu kompres JPEG.
+    if (decoded.width > 1600 || decoded.height > 1600) {
+      decoded = img.copyResize(
+        decoded,
+        width: decoded.width >= decoded.height ? 1600 : null,
+        height: decoded.height > decoded.width ? 1600 : null,
+      );
+    }
+    final jpg = img.encodeJpg(decoded, quality: 82);
+    final fname = '${const Uuid().v4().replaceAll('-', '')}.jpg';
+    try {
+      if (!await _leaveDir.exists()) await _leaveDir.create(recursive: true);
+      await File(p.join(_leaveDir.path, fname)).writeAsBytes(jpg, flush: true);
+    } catch (e) {
+      return (filename: null, error: 'Gagal menyimpan gambar di server.');
+    }
+    return (filename: fname, error: null);
+  }
+
+  /// Ambil berkas surat sakit untuk ditampilkan/diunduh staf yang berwenang.
+  Future<({Uint8List bytes, String mime})?> getLeaveAttachment(
+    Map<String, dynamic> user,
+    String leaveId,
+  ) async {
+    final r = await store.get('leaves', leaveId);
+    if (r == null) return null;
+    final att = (r['attachment'] ?? '').toString();
+    if (att.isEmpty) return null;
+    final allowedIds = (await scopeStudents(user)).map((s) => s['id']).toSet();
+    if (!allowedIds.contains(r['student_id'])) return null;
+    final f = File(p.join(_leaveDir.path, att));
+    if (!await f.exists()) return null;
+    return (bytes: await f.readAsBytes(), mime: 'image/jpeg');
   }
 
   /// Pengajuan izin/sakit oleh Guru, BK, atau Admin (sesuai Project Charter & PMP FR-06).
@@ -1308,6 +1393,7 @@ class SihadirService {
           'status': l['status'],
           'name': s['name'],
           'kelas': s['kelas'],
+          'has_attachment': (l['attachment'] ?? '').toString().isNotEmpty,
         });
       }
     }

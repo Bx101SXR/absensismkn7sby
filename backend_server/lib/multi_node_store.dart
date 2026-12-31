@@ -13,7 +13,7 @@ const Map<String, List<String>> kStoreSchema = {
   'users': ['username', 'pw_hash', 'role', 'jurusan', 'kelas', 'name', 'phone', 'student_id', 'active'],
   'kelas': ['name', 'jurusan', 'active'],
   'students': [
-    'nis', 'name', 'kelas', 'jurusan', 'absen_no', 'wali_name', 'wali_phone',
+    'nis', 'phone', 'name', 'kelas', 'jurusan', 'absen_no', 'wali_name', 'wali_phone',
     'guruwali_name', 'guruwali_phone', 'device_id', 'last_active_at', 'active',
     'pw_hash',
   ],
@@ -33,7 +33,7 @@ const Map<String, List<String>> kStoreSchema = {
   ],
   'holidays': ['date', 'name', 'active'],
   'rejections': ['student_id', 'device_id', 'reason', 'ts', 'lat', 'lng', 'root_detected', 'mock_location'],
-  'leaves': ['student_id', 'date', 'type', 'reason', 'status', 'decided_by'],
+  'leaves': ['student_id', 'date', 'type', 'reason', 'status', 'decided_by', 'attachment'],
   'notifs': ['student_id', 'kind', 'to_name', 'to_phone', 'message', 'status', 'ts'],
   'resets': ['username', 'token', 'used'],
 };
