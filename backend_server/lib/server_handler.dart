@@ -256,6 +256,16 @@ class SihadirHttpHandler {
         }
         return _bytes(res, 200, att.bytes, att.mime, 'surat-$id.jpg');
       }
+      if (method == 'POST' && path == '/api/izin/purge') {
+        final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
+        if (u == null) return;
+        final n = await service.purgeDecidedLeaves(u);
+        return _json(res, 200, {
+          'ok': true,
+          'removed': n,
+          'message': 'Menghapus $n riwayat yang sudah diputuskan.',
+        });
+      }
       if (method == 'POST' && path == '/api/izin/staff') {
         final u = await _requireAuth(req, res, ['guru', 'bk', 'admin']);
         if (u == null) return;

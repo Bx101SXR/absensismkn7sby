@@ -2087,6 +2087,31 @@ class SihadirService {
     }
   }
 
+  /// Hapus (soft-delete) riwayat izin/sakit yang SUDAH diputuskan
+  /// (Disetujui/Ditolak) dalam cakupan [user]: Admin = semua, Guru/BK = kelas
+  /// mereka. Yang berstatus "Menunggu" tidak disentuh. Berkas surat sakit ikut
+  /// dihapus dari disk untuk menghemat ruang. Soft-delete agar ter-mirror
+  /// konsisten ke Supabase dan tidak muncul kembali. Mengembalikan jumlah baris.
+  Future<int> purgeDecidedLeaves(Map<String, dynamic> user) async {
+    final allowedIds = (await scopeStudents(user)).map((s) => s['id']).toSet();
+    var removed = 0;
+    for (final l in await store.query('leaves')) {
+      final status = (l['status'] ?? '').toString();
+      if (status != 'Disetujui' && status != 'Ditolak') continue;
+      if (!allowedIds.contains(l['student_id'])) continue;
+      final att = (l['attachment'] ?? '').toString();
+      if (att.isNotEmpty) {
+        try {
+          final f = File(p.join(_leaveDir.path, att));
+          if (await f.exists()) await f.delete();
+        } catch (_) {}
+      }
+      await store.delete('leaves', l['id'] as String);
+      removed++;
+    }
+    return removed;
+  }
+
   /// Hapus otomatis log & audit (tabel `rejections` dan `notifs`) yang lebih
   /// tua dari [keep] (default 1 hari). Memakai soft-delete lewat store sehingga
   /// perubahan ter-mirror konsisten ke Supabase dan tidak muncul kembali.
