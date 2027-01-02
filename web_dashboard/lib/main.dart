@@ -903,7 +903,7 @@ class _IzinPageState extends State<_IzinPage> {
     });
   }
 
-  Future<void> _viewSurat(String id, bool canDownload) async {
+  Future<void> _viewSurat(String id) async {
     try {
       final bytes = await widget.api.getBytes('/api/izin/$id/surat');
       if (!mounted) return;
@@ -932,12 +932,11 @@ class _IzinPageState extends State<_IzinPage> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    if (canDownload)
-                      TextButton.icon(
-                        onPressed: () => _downloadSurat(id),
-                        icon: const Icon(Icons.download, size: 18),
-                        label: const Text('Unduh'),
-                      ),
+                    TextButton.icon(
+                      onPressed: () => _downloadSurat(id),
+                      icon: const Icon(Icons.download, size: 18),
+                      label: const Text('Unduh'),
+                    ),
                     TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Tutup')),
                   ],
                 ),
@@ -966,6 +965,41 @@ class _IzinPageState extends State<_IzinPage> {
     }
   }
 
+  Future<void> _purgeRiwayat() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus Riwayat Izin/Sakit'),
+        content: const Text(
+          'Menghapus semua pengajuan yang SUDAH diputuskan (Disetujui/Ditolak) beserta '
+          'foto suratnya dari server. Pengajuan yang masih "Menunggu" tetap ada.\n\n'
+          'Unduh dulu bukti surat yang Anda butuhkan sebelum menghapus — tindakan ini '
+          'tidak bisa dibatalkan.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: _C.err),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final r = await widget.api.postJson('/api/izin/purge', {});
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(r['message']?.toString() ?? 'Riwayat dihapus.')),
+      );
+      _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Gagal menghapus: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
@@ -979,8 +1013,21 @@ class _IzinPageState extends State<_IzinPage> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Daftar Pengajuan Izin & Sakit', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                  IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+                  const Flexible(
+                    child: Text('Daftar Pengajuan Izin & Sakit',
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _purgeRiwayat,
+                        icon: const Icon(Icons.delete_sweep_outlined, size: 18, color: _C.err),
+                        label: const Text('Hapus Riwayat', style: TextStyle(color: _C.err)),
+                      ),
+                      IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+                    ],
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -1017,17 +1064,15 @@ class _IzinPageState extends State<_IzinPage> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     TextButton(
-                                      onPressed: () => _viewSurat(
-                                          r['id'].toString(), r['status'] == 'Disetujui'),
+                                      onPressed: () => _viewSurat(r['id'].toString()),
                                       child: const Text('Lihat'),
                                     ),
-                                    if (r['status'] == 'Disetujui')
-                                      IconButton(
-                                        tooltip: 'Unduh bukti',
-                                        iconSize: 18,
-                                        onPressed: () => _downloadSurat(r['id'].toString()),
-                                        icon: const Icon(Icons.download),
-                                      ),
+                                    IconButton(
+                                      tooltip: 'Unduh bukti',
+                                      iconSize: 18,
+                                      onPressed: () => _downloadSurat(r['id'].toString()),
+                                      icon: const Icon(Icons.download),
+                                    ),
                                   ],
                                 )
                               : const Text('-'),
